@@ -63,7 +63,7 @@ import { formatIndianCurrency } from '../utils/indianNumberWords';
 import { exportSheetToCsv } from '../utils/exportCsv';
 import { exportSheetToPdf, printProformaInvoicePdf, getProformaInvoicePdfBlob, type ProformaInvoiceExportData } from '../utils/exportPdf';
 import { resolveBusinessSettings } from '../utils/businessSettings';
-import { dbService, generateId, sanitizeAndComputeSheet } from '../services/db';
+import { dbService, generateId, normalizeDefaultSheetName, sanitizeAndComputeSheet } from '../services/db';
 import { useAuth } from '../contexts/AuthContext';
 import { fetchGstinDetails } from '../services/gstinService';
 
@@ -189,7 +189,9 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
 
   // Sheet Metadata State
   const [sheetId, setSheetId] = useState<string>(sheetToEdit?.id || generateId());
-  const [sheetName, setSheetName] = useState<string>(sheetToEdit?.sheetName || 'Daily Timber Tally Sheet');
+  const [sheetName, setSheetName] = useState<string>(
+    normalizeDefaultSheetName(sheetToEdit?.sheetName) || 'K Timber Tally Sheet'
+  );
 
   // Step 1: Order / Voucher Type (Sales vs Purchase)
   const [voucherType, setVoucherType] = useState<'sales' | 'purchase'>(sheetToEdit?.voucherType || 'sales');
@@ -366,7 +368,7 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
       isSheetPersistedRef.current = true;
       hasProceededPastStep1Ref.current = true;
       setSheetId(sheetToEdit.id);
-      setSheetName(sheetToEdit.sheetName);
+      setSheetName(normalizeDefaultSheetName(sheetToEdit.sheetName) || 'K Timber Tally Sheet');
       setVoucherType(sheetToEdit.voucherType || 'sales');
       setCustomerType(sheetToEdit.customerType || 'b2c');
       setCreatedByName(sheetToEdit.createdByName || '');
@@ -1373,7 +1375,7 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
     const newId = generateId();
     loadedSheetIdRef.current = newId;
     setSheetId(newId);
-    setSheetName('Daily Timber Tally Sheet');
+    setSheetName('K Timber Tally Sheet');
     setCustomerType('b2c');
     setCreatedByName('');
     setInvoiceStartedAt(new Date().toISOString());

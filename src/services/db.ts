@@ -164,6 +164,14 @@ function sanitizePageOrder(raw: unknown): string[] | undefined {
   return cleaned.length > 0 ? cleaned : undefined;
 }
 
+export function normalizeDefaultSheetName(name?: string): string {
+  const trimmed = (name || '').trim();
+  if (/^daily\s+timber\s+tally\s+sheet$/i.test(trimmed)) {
+    return 'K Timber Tally Sheet';
+  }
+  return trimmed;
+}
+
 /**
  * Normalizes and recalculates all items and totals on a sheet before persisting
  */
@@ -266,7 +274,7 @@ export function sanitizeAndComputeSheet(
   return {
     id: sheet.id || generateId(),
     userId,
-    sheetName: sheet.sheetName?.trim() || 'Untitled Measurement Sheet',
+    sheetName: normalizeDefaultSheetName(sheet.sheetName) || 'Untitled Measurement Sheet',
     voucherType: sheet.voucherType || 'sales',
     customerType: sheet.customerType || 'b2c',
     customerName: sheet.customerName?.trim() || '',
@@ -500,12 +508,17 @@ const localDb = {
       const data = localStorage.getItem(LOCAL_SHEETS_KEY);
       if (!data) return [];
       const sheets: MeasurementSheet[] = JSON.parse(data);
-      return sheets.filter((s) => {
-        const hasItems = Array.isArray(s.items) && s.items.length > 0;
-        const hasPieces = typeof s.totalPieces === 'number' && s.totalPieces > 0;
-        const hasCft = typeof s.totalCft === 'number' && s.totalCft > 0;
-        return hasItems || hasPieces || hasCft;
-      });
+      return sheets
+        .filter((s) => {
+          const hasItems = Array.isArray(s.items) && s.items.length > 0;
+          const hasPieces = typeof s.totalPieces === 'number' && s.totalPieces > 0;
+          const hasCft = typeof s.totalCft === 'number' && s.totalCft > 0;
+          return hasItems || hasPieces || hasCft;
+        })
+        .map((s) => ({
+          ...s,
+          sheetName: normalizeDefaultSheetName(s.sheetName) || s.sheetName
+        }));
     } catch {
       return [];
     }
@@ -595,7 +608,7 @@ export const dbService = {
           return {
             id: row.id,
             userId: row.user_id,
-            sheetName: row.sheet_name,
+            sheetName: normalizeDefaultSheetName(row.sheet_name) || row.sheet_name,
             voucherType: meta?.voucherType || 'sales',
             customerType: meta?.customerType || 'b2c',
             customerName: row.customer_name || '',
@@ -762,7 +775,7 @@ export const dbService = {
       const loadedSheet: MeasurementSheet = {
         id: sheetData.id,
         userId: sheetData.user_id,
-        sheetName: sheetData.sheet_name,
+        sheetName: normalizeDefaultSheetName(sheetData.sheet_name) || sheetData.sheet_name,
         voucherType: parsedMeta ? (parsedMeta.voucherType || 'sales') : (localSheet?.voucherType || 'sales'),
         customerType: parsedMeta ? (parsedMeta.customerType || 'b2c') : (localSheet?.customerType || 'b2c'),
         customerName: sheetData.customer_name || localSheet?.customerName || '',
@@ -1102,7 +1115,12 @@ export const dbService = {
   loadDraft(): Partial<MeasurementSheet> | null {
     try {
       const data = localStorage.getItem(ACTIVE_DRAFT_KEY);
-      return data ? JSON.parse(data) : null;
+      if (!data) return null;
+      const parsed = JSON.parse(data) as Partial<MeasurementSheet>;
+      if (parsed.sheetName) {
+        parsed.sheetName = normalizeDefaultSheetName(parsed.sheetName);
+      }
+      return parsed;
     } catch {
       return null;
     }

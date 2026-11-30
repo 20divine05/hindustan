@@ -15,6 +15,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { SupabaseConfigModal } from './SupabaseConfigModal';
 import type { BusinessSettings } from '../types';
 import { resolveBusinessSettings } from '../utils/businessSettings';
+import { normalizeDefaultSheetName } from '../services/db';
 
 export type NavView = 'dashboard' | 'calculator' | 'history' | 'measurement_sheets' | 'settings';
 
@@ -314,7 +315,7 @@ export const Navbar: React.FC<NavbarProps> = ({
               <Calculator size={16} />
               {activeSheetName ? (
                 <span style={{ maxWidth: '120px', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                  {activeSheetName}
+                  {normalizeDefaultSheetName(activeSheetName) || activeSheetName}
                 </span>
               ) : (
                 'Calculator'
