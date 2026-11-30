@@ -6,6 +6,7 @@ import {
   Box,
   Maximize2,
   Calendar,
+  Clock,
   User,
   ArrowRight,
   Search,
@@ -16,7 +17,7 @@ import {
 } from 'lucide-react';
 import type { BusinessSettings, MeasurementSheet } from '../types';
 import { dbService } from '../services/db';
-import { formatCompact, formatValue } from '../utils/calculator';
+import { formatCompact, formatValue, formatInvoiceTimestamp } from '../utils/calculator';
 import { useAuth } from '../contexts/AuthContext';
 import { ConfirmModal } from '../components/ConfirmModal';
 import { exportSheetToPdf } from '../utils/exportPdf';
@@ -68,6 +69,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
     return (
       s.sheetName.toLowerCase().includes(q) ||
       (s.customerName && s.customerName.toLowerCase().includes(q)) ||
+      (s.createdByName && s.createdByName.toLowerCase().includes(q)) ||
       (s.projectName && s.projectName.toLowerCase().includes(q)) ||
       (s.referenceNumber && s.referenceNumber.toLowerCase().includes(q))
     );
@@ -329,6 +331,11 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                             &bull; {sheet.totalEntries} entries
                           </span>
                         </div>
+                        {sheet.createdByName && (
+                          <div style={{ fontSize: '0.73rem', color: 'var(--primary-700)', fontWeight: 700, marginTop: '0.15rem', display: 'flex', alignItems: 'center', gap: '0.25rem' }}>
+                            <User size={11} /> Created by: {sheet.createdByName}
+                          </div>
+                        )}
                       </div>
                     </td>
 
@@ -350,6 +357,11 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                       <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
                         <Calendar size={13} /> {sheet.measurementDate}
                       </div>
+                      {(sheet.invoiceStartedAt || sheet.createdAt) && (
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.3rem', fontSize: '0.72rem', color: 'var(--text-subtle)', marginTop: '0.15rem' }}>
+                          <Clock size={11} /> {formatInvoiceTimestamp(sheet.invoiceStartedAt || sheet.createdAt)}
+                        </div>
+                      )}
                     </td>
 
                     <td className="col-numeric" style={{ color: 'var(--text-main)' }}>

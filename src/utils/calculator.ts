@@ -839,3 +839,20 @@ export function hasWidthGroupTransition(
   const nextW = getInvoiceItemWidth(nextItem);
   return currW > 0 && nextW > 0 && currW !== nextW;
 }
+
+/**
+ * Formats an ISO timestamp into readable local date & time (e.g. "30 Nov 2026, 04:25 PM").
+ */
+export function formatInvoiceTimestamp(iso?: string): string {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return d.toLocaleString('en-IN', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: true
+  });
+}

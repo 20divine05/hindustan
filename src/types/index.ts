@@ -174,6 +174,8 @@ export interface MeasurementSheet {
   proformaExportData?: Record<string, any>;
   attachedFiles?: MeasurementSheetAttachment[];
   pageOrder?: string[];
+  createdByName?: string;
+  invoiceStartedAt?: string;
   totalEntries: number;
   totalPieces: number;
   totalCft: number;

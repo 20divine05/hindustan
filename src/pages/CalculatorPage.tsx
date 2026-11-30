@@ -50,7 +50,7 @@ import { RoundLogSlabPricing } from '../components/RoundLogSlabPricing';
 import { ConfirmModal } from '../components/ConfirmModal';
 import { ProformaInvoiceModal } from '../components/ProformaInvoiceModal';
 import { PrintableProformaInvoice } from '../components/PrintableProformaInvoice';
-import { calculateRFT, calculateTotals, calculateSheetAmount, calculateSheetSqft, isCftRftOnlyWood, isRftEligibleWood, isTimberRftBilled, isTimberSqftBilled, resolveSheetRateUnit, resolveSheetWidth, formatValue, sortTimberEntries, groupTimberByWood, calculateRow, getCutLogItemDescription, getCutLogItemSectionHeading, normalizeTeakGrade } from '../utils/calculator';
+import { calculateRFT, calculateTotals, calculateSheetAmount, calculateSheetSqft, isCftRftOnlyWood, isRftEligibleWood, isTimberRftBilled, isTimberSqftBilled, resolveSheetRateUnit, resolveSheetWidth, formatValue, formatInvoiceTimestamp, sortTimberEntries, groupTimberByWood, calculateRow, getCutLogItemDescription, getCutLogItemSectionHeading, normalizeTeakGrade } from '../utils/calculator';
 import {
   calculateRoundLogTotals,
   getRoundLogUnitConfig,
@@ -174,6 +174,9 @@ function formatToInvoiceDate(dateStr?: string): string {
   }
 }
 
+type CalcWorkflowStep = 1 | 2 | 'created_by' | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15;
+const CALC_STEP_ORDER: CalcWorkflowStep[] = [1, 2, 'created_by', 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
+
 export const CalculatorPage: React.FC<CalculatorPageProps> = ({
   sheetToEdit,
   onSaved,
@@ -181,23 +184,8 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
 }) => {
   const { user } = useAuth();
 
-  // 15-Step Linear Workflow State:
-  // 1: Order / Voucher Type (Sales vs Purchase)
-  // 2: Customer Type (B2B vs B2C)
-  // 3: Buyer (Bill to) Details
-  // 4: Consignee (Ship to) Details
-  // 5: Log Type Selection (Cut Logs vs Round Logs)
-  // 6: Timber Calculator (Cut Logs MeasurementTable / RoundLogTable)
-  // 7: Planing Charges (with image)
-  // 8: Carpentry Charges (with image)
-  // 9: Transportation Charges (with image)
-  // 10: Other Miscellaneous Charges (with image)
-  // 11: GST Tax Configuration (with image)
-  // 12: Customer Discount (with image)
-  // 13: Timber Order / Sorting (Preview Calculation)
-  // 14: Preview Bill To & Ship To Details
-  // 15: Final Invoice & Share
-  const [currentStep, setCurrentStep] = useState<1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15>(1);
+  // Linear Workflow State (with 'created_by' section immediately after Customer Type)
+  const [currentStep, setCurrentStep] = useState<CalcWorkflowStep>(1);
 
   // Sheet Metadata State
   const [sheetId, setSheetId] = useState<string>(sheetToEdit?.id || generateId());
@@ -206,8 +194,12 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
   // Step 1: Order / Voucher Type (Sales vs Purchase)
   const [voucherType, setVoucherType] = useState<'sales' | 'purchase'>(sheetToEdit?.voucherType || 'sales');
 
-  // Step 2: Buyer (Bill to) Customer Details
+  // Step 2: Customer Type & Creator Tracking (internal office tracking, excluded from invoice)
   const [customerType, setCustomerType] = useState<'b2b' | 'b2c'>(sheetToEdit?.customerType || 'b2c');
+  const [createdByName, setCreatedByName] = useState<string>(sheetToEdit?.createdByName || '');
+  const [invoiceStartedAt, setInvoiceStartedAt] = useState<string>(
+    () => sheetToEdit?.invoiceStartedAt || sheetToEdit?.createdAt || new Date().toISOString()
+  );
   const [customerName, setCustomerName] = useState<string>(sheetToEdit?.customerName || '');
   const [customerPhone, setCustomerPhone] = useState<string>(sheetToEdit?.customerPhone || '');
   const [customerAddress, setCustomerAddress] = useState<string>(sheetToEdit?.customerAddress || '');
@@ -377,6 +369,8 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
       setSheetName(sheetToEdit.sheetName);
       setVoucherType(sheetToEdit.voucherType || 'sales');
       setCustomerType(sheetToEdit.customerType || 'b2c');
+      setCreatedByName(sheetToEdit.createdByName || '');
+      setInvoiceStartedAt(sheetToEdit.invoiceStartedAt || sheetToEdit.createdAt || new Date().toISOString());
       setCustomerName(sheetToEdit.customerName || '');
       setCustomerPhone(sheetToEdit.customerPhone || '');
       setCustomerAddress(sheetToEdit.customerAddress || '');
@@ -1146,6 +1140,8 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
       sheetName,
       voucherType,
       customerType,
+      createdByName,
+      invoiceStartedAt,
       customerName,
       customerPhone,
       customerAddress,
@@ -1210,7 +1206,7 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
 
   // Activate persistence once user navigates past step 1 or adds timber items
   useEffect(() => {
-    if (currentStep > 1) {
+    if (currentStep !== 1) {
       hasProceededPastStep1Ref.current = true;
       isSheetPersistedRef.current = true;
     }
@@ -1231,13 +1227,13 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
 
     // Only save to permanent saved_sheets database if:
     // 1. It is an existing sheet being edited
-    // 2. OR user has moved past Step 1 (to Step 2, 3, 4, 5, 6)
+    // 2. OR user has moved past Step 1 (to Step 2, Creator, 3, 4, 5, 6)
     // 3. OR user has added timber measurement items
     // 4. OR the sheet was previously persisted
     const shouldSaveToDatabase =
       isSheetPersistedRef.current ||
       hasProceededPastStep1Ref.current ||
-      currentStep > 1 ||
+      currentStep !== 1 ||
       items.length > 0 ||
       roundLogItems.length > 0;
 
@@ -1282,6 +1278,8 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
     sheetName,
     voucherType,
     customerType,
+    createdByName,
+    invoiceStartedAt,
     customerName,
     customerPhone,
     customerAddress,
@@ -1377,6 +1375,8 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
     setSheetId(newId);
     setSheetName('Daily Timber Tally Sheet');
     setCustomerType('b2c');
+    setCreatedByName('');
+    setInvoiceStartedAt(new Date().toISOString());
     setCustomerName('');
     setCustomerPhone('');
     setCustomerAddress('');
@@ -1894,6 +1894,9 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
               <div
                 className={`calc-type-card ${voucherType === 'sales' ? 'selected' : ''}`}
                 onClick={() => {
+                  if (!sheetToEdit && !isSheetPersistedRef.current && !hasProceededPastStep1Ref.current) {
+                    setInvoiceStartedAt(new Date().toISOString());
+                  }
                   setVoucherType('sales');
                   setCurrentStep(2);
                 }}
@@ -1910,6 +1913,9 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
               <div
                 className={`calc-type-card ${voucherType === 'purchase' ? 'selected' : ''}`}
                 onClick={() => {
+                  if (!sheetToEdit && !isSheetPersistedRef.current && !hasProceededPastStep1Ref.current) {
+                    setInvoiceStartedAt(new Date().toISOString());
+                  }
                   setVoucherType('purchase');
                   setCurrentStep(2);
                 }}
@@ -1946,7 +1952,7 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
                 style={{ cursor: 'pointer', WebkitTapHighlightColor: 'transparent' }}
                 onClick={() => {
                   setCustomerType('b2c');
-                  setCurrentStep(3);
+                  setCurrentStep('created_by');
                 }}
               >
                 <div className="calc-type-card-icon">
@@ -1963,7 +1969,7 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
                 style={{ cursor: 'pointer', WebkitTapHighlightColor: 'transparent' }}
                 onClick={() => {
                   setCustomerType('b2b');
-                  setCurrentStep(3);
+                  setCurrentStep('created_by');
                 }}
               >
                 <div className="calc-type-card-icon">
@@ -1972,6 +1978,68 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
                 <div className="calc-type-card-content">
                   <h4>B2B</h4>
                 </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* =========================================================================
+            CREATOR SECTION (AFTER SELECT CUSTOMER TYPE): NAME & AUTO START TIME
+            Internal office tracking only - never printed on invoice
+            ========================================================================= */}
+        {currentStep === 'created_by' && (
+          <div className="card calc-step-card">
+            <div className="calc-step-header" style={{ textAlign: 'center', marginBottom: '0.85rem' }}>
+              <h3 className="calc-step-title" style={{ justifyContent: 'center', fontSize: '1.15rem' }}>
+                <User size={18} color="var(--primary-600)" /> Invoice Created By
+              </h3>
+              <p className="calc-step-desc">
+                Enter your name (shown on Saved Sheet card only &mdash; not printed on the invoice)
+              </p>
+            </div>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem', maxWidth: '460px', margin: '0 auto', width: '100%' }}>
+              <div>
+                <label style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.85rem', fontWeight: 800, color: 'var(--text-main)', marginBottom: '0.3rem' }}>
+                  <User size={14} color="var(--primary-600)" /> Your Name:
+                </label>
+                <input
+                  type="text"
+                  className="calc-input"
+                  value={createdByName}
+                  onChange={(e) => setCreatedByName(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      setCurrentStep(3);
+                      window.scrollTo({ top: 0, behavior: 'smooth' });
+                    }
+                  }}
+                  placeholder="Enter the name of the person creating the invoice"
+                  autoFocus
+                  style={{ fontWeight: 700, fontSize: '0.95rem', color: 'var(--text-main)', width: '100%', boxSizing: 'border-box' }}
+                />
+              </div>
+
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: '0.5rem',
+                  padding: '0.6rem 0.85rem',
+                  borderRadius: '8px',
+                  backgroundColor: 'var(--bg-subtle, #f8fafc)',
+                  border: '1px solid var(--border-medium)',
+                  fontSize: '0.84rem'
+                }}
+              >
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem', color: 'var(--text-muted)', fontWeight: 700 }}>
+                  <Clock size={14} color="var(--primary-600)" /> Invoice Start Time:
+                </span>
+                <strong style={{ color: 'var(--text-main)', fontFamily: 'var(--font-mono)', fontSize: '0.84rem' }}>
+                  {formatInvoiceTimestamp(invoiceStartedAt)}
+                </strong>
               </div>
             </div>
           </div>
@@ -5193,7 +5261,7 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
         {/* Sticky Step Dock Bar (Persistent bottom navigation across all viewports) */}
         <div className="calc-mobile-docked-nav no-print">
           <div className="calc-dock-inner">
-            {currentStep > 1 && (
+            {currentStep !== 1 && (
               <button
                 type="button"
                 className="btn btn-secondary calc-dock-btn calc-dock-prev"
@@ -5219,7 +5287,10 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
                     window.scrollTo({ top: 0, behavior: 'smooth' });
                     return;
                   }
-                  setCurrentStep(prev => (prev - 1) as 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15);
+                  const idx = CALC_STEP_ORDER.indexOf(currentStep);
+                  if (idx > 0) {
+                    setCurrentStep(CALC_STEP_ORDER[idx - 1]);
+                  }
                   window.scrollTo({ top: 0, behavior: 'smooth' });
                 }}
                 style={{ flex: '0 0 auto', padding: '0.45rem 0.85rem' }}
@@ -5228,12 +5299,15 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
               </button>
             )}
 
-            {currentStep < 15 ? (
+            {currentStep !== 15 ? (
               <button
                 type="button"
                 className="btn btn-primary calc-dock-btn calc-dock-next"
                 style={{ flex: 1 }}
                 onClick={() => {
+                  if (currentStep === 1 && !sheetToEdit && !isSheetPersistedRef.current && !hasProceededPastStep1Ref.current) {
+                    setInvoiceStartedAt(new Date().toISOString());
+                  }
                   if (currentStep === 3) {
                     persistCurrentCustomer();
                   }
@@ -5260,13 +5334,17 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
                     }
                   }
 
-                  setCurrentStep(prev => (prev + 1) as 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15);
+                  const idx = CALC_STEP_ORDER.indexOf(currentStep);
+                  if (idx >= 0 && idx < CALC_STEP_ORDER.length - 1) {
+                    setCurrentStep(CALC_STEP_ORDER[idx + 1]);
+                  }
                   window.scrollTo({ top: 0, behavior: 'smooth' });
                 }}
               >
                 <span>
                   {currentStep === 1 && 'Next: Customer Type (B2B / B2C) →'}
-                  {currentStep === 2 && 'Next: Bill To Details →'}
+                  {currentStep === 2 && 'Next: Creator Name →'}
+                  {currentStep === 'created_by' && 'Next: Bill To Details →'}
                   {currentStep === 3 && 'Next: Ship To Details →'}
                   {currentStep === 4 && 'Next: Select Log Type (Cut / Round) →'}
                   {currentStep === 5 && (logType === 'round' ? 'Next: Round Log Calculator →' : 'Next: Timber Calculator →')}

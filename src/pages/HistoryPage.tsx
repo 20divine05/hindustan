@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import {
   Search,
   Calendar,
+  Clock,
   User,
   Plus,
   FileDown,
@@ -16,7 +17,7 @@ import {
 } from 'lucide-react';
 import type { MeasurementSheet, BusinessSettings } from '../types';
 import { dbService } from '../services/db';
-import { formatCompact, formatValue } from '../utils/calculator';
+import { formatCompact, formatValue, formatInvoiceTimestamp } from '../utils/calculator';
 import { formatIndianCurrency } from '../utils/indianNumberWords';
 import { useAuth } from '../contexts/AuthContext';
 import { ConfirmModal } from '../components/ConfirmModal';
@@ -140,6 +141,7 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
     const matchesSearch =
       sheet.sheetName.toLowerCase().includes(q) ||
       (sheet.customerName && sheet.customerName.toLowerCase().includes(q)) ||
+      (sheet.createdByName && sheet.createdByName.toLowerCase().includes(q)) ||
       (sheet.projectName && sheet.projectName.toLowerCase().includes(q)) ||
       (sheet.referenceNumber && sheet.referenceNumber.toLowerCase().includes(q));
 
@@ -434,6 +436,11 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
                           <span style={{ fontSize: '0.75rem', fontFamily: 'var(--font-mono)', color: 'var(--text-subtle)' }}>
                             {sheet.referenceNumber || 'NO-REF'}
                           </span>
+                          {sheet.createdByName && (
+                            <div style={{ fontSize: '0.74rem', color: 'var(--primary-700)', fontWeight: 700, marginTop: '0.15rem', display: 'flex', alignItems: 'center', gap: '0.25rem' }}>
+                              <User size={11} /> Created by: {sheet.createdByName}
+                            </div>
+                          )}
                         </div>
                       )}
                     </td>
@@ -456,6 +463,11 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
                       <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
                         <Calendar size={13} /> {sheet.measurementDate}
                       </div>
+                      {(sheet.invoiceStartedAt || sheet.createdAt) && (
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.3rem', fontSize: '0.72rem', color: 'var(--text-subtle)', marginTop: '0.15rem' }}>
+                          <Clock size={11} /> {formatInvoiceTimestamp(sheet.invoiceStartedAt || sheet.createdAt)}
+                        </div>
+                      )}
                     </td>
 
                     <td className="col-numeric" style={{ color: 'var(--text-muted)' }}>
@@ -675,6 +687,35 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
                   <Calendar size={11} /> {sheet.measurementDate}
                 </div>
               </div>
+
+              {(sheet.createdByName || sheet.invoiceStartedAt || sheet.createdAt) && (
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    flexWrap: 'wrap',
+                    gap: '0.35rem 0.65rem',
+                    fontSize: '0.73rem',
+                    color: 'var(--text-muted)',
+                    backgroundColor: 'rgba(241, 245, 249, 0.7)',
+                    border: '1px solid var(--border-light, #e2e8f0)',
+                    borderRadius: '6px',
+                    padding: '0.3rem 0.55rem'
+                  }}
+                >
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.25rem', fontWeight: 700, color: 'var(--text-main)' }}>
+                    <User size={11} color="var(--primary-600)" />
+                    Created by: {sheet.createdByName || '—'}
+                  </span>
+                  {(sheet.invoiceStartedAt || sheet.createdAt) && (
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.25rem', fontFamily: 'var(--font-mono)', fontSize: '0.7rem' }}>
+                      <Clock size={11} color="var(--primary-600)" />
+                      {formatInvoiceTimestamp(sheet.invoiceStartedAt || sheet.createdAt)}
+                    </span>
+                  )}
+                </div>
+              )}
 
               {/* Totals & Price Summary */}
               <div style={{

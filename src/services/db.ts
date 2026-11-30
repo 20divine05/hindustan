@@ -317,6 +317,8 @@ export function sanitizeAndComputeSheet(
     proformaExportData: sheet.proformaExportData,
     attachedFiles: sanitizeAttachedFiles(sheet.attachedFiles),
     pageOrder: sanitizePageOrder(sheet.pageOrder),
+    createdByName: sheet.createdByName?.trim() || '',
+    invoiceStartedAt: sheet.invoiceStartedAt?.trim() || sheet.createdAt || now,
     totalEntries: sheet.logType === 'round' && sheet.roundLogItems ? sheet.roundLogItems.length : totals.totalEntries,
     totalPieces: sheet.logType === 'round' && sheet.roundLogItems ? sheet.roundLogItems.reduce((acc, it) => acc + (Number(it.pieces) || 0), 0) : totals.totalPieces,
     totalCft: sheet.logType === 'round' && sheet.roundLogItems ? (sheet.roundLogOutputUnit === 'CFT' ? sheet.roundLogItems.reduce((acc, it) => acc + (Number(it.volume) || 0), 0) : sheet.roundLogItems.reduce((acc, it) => acc + (Number(it.volume) || 0), 0) * 35.3147) : totals.totalCft,
@@ -553,6 +555,8 @@ export const dbService = {
           let proformaExportData: Record<string, any> | undefined;
           let attachedFiles: MeasurementSheetAttachment[] | undefined;
           let pageOrder: string[] | undefined;
+          let createdByName = '';
+          let invoiceStartedAt = '';
           let motorVehicleNo = '';
           let gstNumber = '';
           let billOfEntryNo = '';
@@ -569,6 +573,8 @@ export const dbService = {
               }
               attachedFiles = sanitizeAttachedFiles(meta?.attachedFiles);
               pageOrder = sanitizePageOrder(meta?.pageOrder);
+              createdByName = meta?.createdByName || '';
+              invoiceStartedAt = meta?.invoiceStartedAt || '';
               motorVehicleNo = meta?.motorVehicleNo || proformaExportData?.motorVehicleNo || '';
               gstNumber = meta?.gstNumber || proformaExportData?.gstNumber || '';
               billOfEntryNo = meta?.billOfEntryNo || proformaExportData?.billOfEntryNo || '';
@@ -622,6 +628,8 @@ export const dbService = {
             proformaExportData,
             attachedFiles,
             pageOrder,
+            createdByName: createdByName || localCandidate?.createdByName || '',
+            invoiceStartedAt: invoiceStartedAt || localCandidate?.invoiceStartedAt || row.created_at,
             totalEntries: row.total_entries || 0,
             totalPieces: Number(row.total_pieces) || 0,
             totalCft: Number(row.total_cft) || 0,
@@ -800,6 +808,8 @@ export const dbService = {
         proformaExportData: parsedMeta ? parsedMeta.proformaExportData : localSheet?.proformaExportData,
         attachedFiles: sanitizeAttachedFiles(parsedMeta?.attachedFiles ?? localSheet?.attachedFiles),
         pageOrder: sanitizePageOrder(parsedMeta?.pageOrder ?? localSheet?.pageOrder),
+        createdByName: parsedMeta ? (parsedMeta.createdByName || '') : (localSheet?.createdByName || ''),
+        invoiceStartedAt: parsedMeta?.invoiceStartedAt || localSheet?.invoiceStartedAt || sheetData.created_at,
         totalEntries: sheetData.total_entries || finalItems.length,
         totalPieces: Number(sheetData.total_pieces) || localSheet?.totalPieces || 0,
         totalCft: Number(sheetData.total_cft) || localSheet?.totalCft || 0,
@@ -891,6 +901,8 @@ export const dbService = {
           proformaExportData: sanitized.proformaExportData,
           attachedFiles: sanitized.attachedFiles,
           pageOrder: sanitized.pageOrder,
+          createdByName: sanitized.createdByName,
+          invoiceStartedAt: sanitized.invoiceStartedAt,
           logType: sanitized.logType,
           roundLogOutputUnit: sanitized.roundLogOutputUnit,
           roundLogInputUnit: sanitized.roundLogInputUnit,
@@ -1057,6 +1069,7 @@ export const dbService = {
       referenceNumber: `REF-${Date.now().toString().slice(-6)}`,
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
+      invoiceStartedAt: new Date().toISOString(),
       items: original.items.map((it) => ({
         ...it,
         id: generateId()
