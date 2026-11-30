@@ -2511,3 +2511,52 @@ export function getProformaInvoicePdfBlob(
   const blob = doc.output('blob');
   return { blob, filename };
 }
+
+export async function shareInvoicePdfFile(
+  sheet: MeasurementSheet,
+  settings?: BusinessSettings,
+  invoiceData?: ProformaInvoiceExportData
+): Promise<{ status: 'shared' | 'downloaded' | 'cancelled'; filename: string }> {
+  const { blob, filename } = getProformaInvoicePdfBlob(sheet, settings, invoiceData);
+
+  if (typeof navigator !== 'undefined' && typeof File !== 'undefined') {
+    const pdfFile = new File([blob], filename, { type: 'application/pdf' });
+    const canShareFiles =
+      typeof navigator.canShare === 'function' && navigator.canShare({ files: [pdfFile] });
+
+    if (canShareFiles && typeof navigator.share === 'function') {
+      try {
+        const customerLabel = (
+          invoiceData?.customerName ||
+          invoiceData?.buyerName ||
+          sheet.customerName ||
+          sheet.sheetName ||
+          'Customer'
+        ).trim();
+        await navigator.share({
+          files: [pdfFile],
+          title: filename.replace(/\.pdf$/i, ''),
+          text: `Invoice PDF - ${customerLabel}`
+        });
+        return { status: 'shared', filename };
+      } catch (err: any) {
+        if (err?.name === 'AbortError') {
+          return { status: 'cancelled', filename };
+        }
+      }
+    }
+  }
+
+  // Fallback when Web Share file attachment is unavailable (e.g. desktop browsers): download PDF directly
+  if (typeof document !== 'undefined' && typeof URL !== 'undefined') {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 15000);
+  }
+  return { status: 'downloaded', filename };
+}

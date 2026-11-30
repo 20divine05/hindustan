@@ -13,7 +13,8 @@ import {
   FileSpreadsheet,
   FileText,
   CheckSquare,
-  Square
+  Square,
+  Share2
 } from 'lucide-react';
 import type { MeasurementSheet, BusinessSettings } from '../types';
 import { dbService } from '../services/db';
@@ -22,7 +23,7 @@ import { formatIndianCurrency } from '../utils/indianNumberWords';
 import { useAuth } from '../contexts/AuthContext';
 import { ConfirmModal } from '../components/ConfirmModal';
 import { ProformaInvoiceModal } from '../components/ProformaInvoiceModal';
-import { exportSheetToPdf } from '../utils/exportPdf';
+import { exportSheetToPdf, shareInvoicePdfFile } from '../utils/exportPdf';
 
 interface HistoryPageProps {
   onOpenSheet: (sheet: MeasurementSheet) => void;
@@ -47,6 +48,24 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
   const [sheetToDelete, setSheetToDelete] = useState<MeasurementSheet | null>(null);
   const [editingSheet, setEditingSheet] = useState<{ id: string; name: string } | null>(null);
   const [proformaSheet, setProformaSheet] = useState<MeasurementSheet | null>(null);
+  const [sharingId, setSharingId] = useState<string | null>(null);
+  const [shareNotice, setShareNotice] = useState<string | null>(null);
+
+  const handleSharePdf = async (sheet: MeasurementSheet) => {
+    setSharingId(sheet.id);
+    setShareNotice(null);
+    try {
+      const full = await loadFullSheet(sheet);
+      if (!full) return;
+      const res = await shareInvoicePdfFile(full, businessSettings, full.proformaExportData);
+      if (res.status === 'downloaded') {
+        setShareNotice(`PDF "${res.filename}" downloaded — you can attach and send it directly.`);
+        setTimeout(() => setShareNotice(null), 5000);
+      }
+    } finally {
+      setSharingId(null);
+    }
+  };
 
   const loadFullSheet = async (summary: MeasurementSheet): Promise<MeasurementSheet | null> => {
     const full = await dbService.getSheetById(
@@ -305,7 +324,44 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
             <CheckSquare size={13} color={filterOption === 'confirmed' ? '#15803d' : 'var(--text-muted)'} />
             Confirmed ({sheets.filter((s) => s.isConfirmed).length})
           </button>
+          <button
+            type="button"
+            className="btn btn-sm"
+            style={{
+              padding: '3px 10px',
+              fontSize: '0.78rem',
+              borderRadius: '20px',
+              backgroundColor: filterOption === 'unconfirmed' ? '#fef3c7' : 'var(--bg-surface, #ffffff)',
+              color: filterOption === 'unconfirmed' ? '#b45309' : 'var(--text-muted)',
+              borderColor: filterOption === 'unconfirmed' ? '#fcd34d' : 'var(--border-light, #e2e8f0)',
+              fontWeight: filterOption === 'unconfirmed' ? 700 : 500,
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '4px'
+            }}
+            onClick={() => setFilterOption(filterOption === 'unconfirmed' ? 'all' : 'unconfirmed')}
+          >
+            <Clock size={13} color={filterOption === 'unconfirmed' ? '#b45309' : 'var(--text-muted)'} />
+            Pending ({sheets.filter((s) => !s.isConfirmed).length})
+          </button>
         </div>
+
+        {shareNotice && (
+          <div
+            style={{
+              marginTop: '0.65rem',
+              padding: '0.5rem 0.75rem',
+              borderRadius: '8px',
+              backgroundColor: '#eff6ff',
+              border: '1px solid #bfdbfe',
+              color: '#1d4ed8',
+              fontSize: '0.8rem',
+              fontWeight: 600
+            }}
+          >
+            {shareNotice}
+          </div>
+        )}
       </div>
 
       {/* Sheets Table */}
@@ -503,6 +559,17 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
                           }}
                         >
                           <ExternalLink size={13} /> Open
+                        </button>
+
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm"
+                          title="Share PDF directly"
+                          disabled={sharingId === sheet.id}
+                          style={{ padding: '5px', color: '#2563eb', opacity: sharingId === sheet.id ? 0.55 : 1 }}
+                          onClick={() => handleSharePdf(sheet)}
+                        >
+                          <Share2 size={14} />
                         </button>
 
                         <button
@@ -773,6 +840,17 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
                   </button>
 
                   <div style={{ display: 'flex', alignItems: 'center', gap: '0.25rem' }}>
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      title="Share PDF directly"
+                      disabled={sharingId === sheet.id}
+                      style={{ padding: '0.4rem 0.55rem', color: '#2563eb', opacity: sharingId === sheet.id ? 0.55 : 1 }}
+                      onClick={() => handleSharePdf(sheet)}
+                    >
+                      <Share2 size={14} />
+                    </button>
+
                     <button
                       type="button"
                       className="btn btn-secondary btn-sm"
