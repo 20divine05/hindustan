@@ -50,7 +50,7 @@ import { RoundLogSlabPricing } from '../components/RoundLogSlabPricing';
 import { ConfirmModal } from '../components/ConfirmModal';
 import { ProformaInvoiceModal } from '../components/ProformaInvoiceModal';
 import { PrintableProformaInvoice } from '../components/PrintableProformaInvoice';
-import { calculateRFT, calculateTotals, calculateSheetAmount, calculateSheetSqft, isCftRftOnlyWood, isRftEligibleWood, isTimberRftBilled, isTimberSqftBilled, resolveSheetRateUnit, resolveSheetWidth, formatValue, formatInvoiceTimestamp, sortTimberEntries, groupTimberByWood, calculateRow, getCutLogItemDescription, getCutLogItemSectionHeading, normalizeTeakGrade } from '../utils/calculator';
+import { calculateRFT, calculateTotals, calculateSheetAmount, calculateSheetSqft, extractWhatsAppDigits, isCftRftOnlyWood, isRftEligibleWood, isTimberRftBilled, isTimberSqftBilled, resolveSheetRateUnit, resolveSheetWidth, formatValue, formatInvoiceTimestamp, sortTimberEntries, groupTimberByWood, calculateRow, getCutLogItemDescription, getCutLogItemSectionHeading, normalizeTeakGrade } from '../utils/calculator';
 import {
   calculateRoundLogTotals,
   getRoundLogUnitConfig,
@@ -1593,6 +1593,7 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
       bankAccountNo: businessSettings?.bankAccountNo,
       bankIfsc: businessSettings?.bankBranchIfsc,
       upiId: businessSettings?.upiId,
+      sellerCompanyName: businessSettings?.companyName,
       items: invoiceItems
     };
 
@@ -1671,18 +1672,6 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
       console.warn('Sync notice:', e);
       setSaveStatus('error');
     }
-  };
-
-  // Format phone string into international WhatsApp digits (91XXXXXXXXXX for 10-digit Indian numbers)
-  const extractWhatsAppDigits = (phoneStr: string): string => {
-    let digits = (phoneStr || '').replace(/\D/g, '');
-    if (digits.startsWith('0') && digits.length === 11) {
-      digits = digits.slice(1);
-    }
-    if (digits.length === 10) {
-      digits = `91${digits}`;
-    }
-    return digits.length >= 10 ? digits : '';
   };
 
   // Generate PDF, persist cloud shareable invoice snapshot, download PDF, and redirect straight to customer's WhatsApp

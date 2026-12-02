@@ -1,10 +1,15 @@
 import React, { useEffect, useState, useMemo, useRef } from 'react';
-import { FileDown, Printer, FileText, AlertCircle } from 'lucide-react';
+import { FileDown, Printer, FileText, AlertCircle, Smartphone, Copy, Check } from 'lucide-react';
 import { dbService } from '../services/db';
 import { getProformaInvoicePdfBlob, printProformaInvoicePdf, type ProformaInvoiceExportData } from '../utils/exportPdf';
 import { formatIndianCurrency } from '../utils/indianNumberWords';
 import { calculateRFT, calculateTotals, calculateSheetAmount, calculateSheetSqft, isCftRftOnlyWood, isTimberRftBilled, isTimberSqftBilled, resolveSheetRateUnit, resolveSheetWidth, getCutLogItemSectionHeading, getCutLogItemDescription, sortTimberEntries } from '../utils/calculator';
-import { resolveBusinessSettings } from '../utils/businessSettings';
+import {
+  DEFAULT_TESTING_UPI_ID,
+  buildUpiPayUri,
+  generateUpiQrDataUrl,
+  resolveBusinessSettings
+} from '../utils/businessSettings';
 import type { BusinessSettings, MeasurementSheet } from '../types';
 
 interface PublicInvoicePageProps {
@@ -17,12 +22,17 @@ export const PublicInvoicePage: React.FC<PublicInvoicePageProps> = ({
   businessSettings
 }) => {
   const biz = resolveBusinessSettings(businessSettings);
+  const urlSearch = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
+  const isPayMode = urlSearch?.get('pay') === '1';
+  const requestedAmtParam = parseFloat(urlSearch?.get('amt') || '');
   const [sheet, setSheet] = useState<MeasurementSheet | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [pdfUrl, setPdfUrl] = useState<string | null>(null);
   const [pdfFilename, setPdfFilename] = useState<string>('invoice.pdf');
   const [showFallback, setShowFallback] = useState(false);
+  const [paymentQrUrl, setPaymentQrUrl] = useState<string>('');
+  const [copiedUpi, setCopiedUpi] = useState(false);
   const didRedirectRef = useRef(false);
 
   useEffect(() => {
@@ -163,12 +173,12 @@ export const PublicInvoicePage: React.FC<PublicInvoicePageProps> = ({
       document.title = pdfTitle;
     }
 
-    // Open the raw PDF directly in the browser PDF viewer on Desktop & iOS so native browser Print prints the exact original PDF
+    // Open the raw PDF directly in browser PDF viewer when NOT in direct pay mode (?pay=1)
     const ua = typeof navigator !== 'undefined' ? (navigator.userAgent || '') : '';
     const isAndroid = /Android/i.test(ua);
     let redirectAttempted = false;
 
-    if (!isAndroid && typeof window !== 'undefined') {
+    if (!isPayMode && !isAndroid && typeof window !== 'undefined') {
       didRedirectRef.current = true;
       redirectAttempted = true;
       try {
@@ -183,7 +193,7 @@ export const PublicInvoicePage: React.FC<PublicInvoicePageProps> = ({
       setPdfUrl(url);
       setPdfFilename(filename);
       setShowFallback(true);
-    }, redirectAttempted ? 2000 : 0);
+    }, isPayMode ? 0 : (redirectAttempted ? 2000 : 0));
 
     return () => {
       clearTimeout(uiTimer);
@@ -191,7 +201,68 @@ export const PublicInvoicePage: React.FC<PublicInvoicePageProps> = ({
         URL.revokeObjectURL(url);
       }
     };
-  }, [sheet, resolvedExportData, businessSettings]);
+  }, [sheet, resolvedExportData, businessSettings, isPayMode]);
+
+  const payMeta = (sheet?.proformaExportData || {}) as Record<string, any>;
+  const payUpiId = (typeof payMeta.upiId === 'string' && payMeta.upiId.trim())
+    ? payMeta.upiId.trim()
+    : (biz.upiId || DEFAULT_TESTING_UPI_ID);
+  const payCompanyName = (typeof payMeta.sellerCompanyName === 'string' && payMeta.sellerCompanyName.trim())
+    ? payMeta.sellerCompanyName.trim()
+    : biz.companyName;
+  const payBankName = (typeof payMeta.bankName === 'string' && payMeta.bankName.trim())
+    ? payMeta.bankName.trim()
+    : biz.bankName;
+  const payBankAccountNo = (typeof payMeta.bankAccountNo === 'string' && payMeta.bankAccountNo.trim())
+    ? payMeta.bankAccountNo.trim()
+    : biz.bankAccountNo;
+  const payBankIfsc = (typeof payMeta.bankIfsc === 'string' && payMeta.bankIfsc.trim())
+    ? payMeta.bankIfsc.trim()
+    : biz.bankBranchIfsc;
+
+  const grandTotalForPay = resolvedExportData?.finalGrandTotal || sheet?.finalGrandTotal || 0;
+  const balanceDue = Math.max(
+    0,
+    Math.round((grandTotalForPay - (resolvedExportData?.advanceAmount || sheet?.advanceAmount || 0)) * 100) / 100
+  );
+  const payableAmount = !Number.isNaN(requestedAmtParam) && requestedAmtParam > 0
+    ? Math.round(requestedAmtParam * 100) / 100
+    : balanceDue;
+
+  const upiPayUri = useMemo(
+    () =>
+      buildUpiPayUri({
+        upiId: payUpiId,
+        payeeName: payCompanyName,
+        amount: payableAmount > 0 ? payableAmount : undefined
+      }),
+    [payUpiId, payCompanyName, payableAmount]
+  );
+
+  useEffect(() => {
+    let active = true;
+    if (!sheet || !payUpiId) return;
+    generateUpiQrDataUrl(payUpiId, payCompanyName, payableAmount > 0 ? payableAmount : undefined)
+      .then((qr) => {
+        if (active) setPaymentQrUrl(qr);
+      })
+      .catch(() => {
+        if (active) setPaymentQrUrl('');
+      });
+    return () => {
+      active = false;
+    };
+  }, [sheet, payUpiId, payCompanyName, payableAmount]);
+
+  const handleCopyUpi = async () => {
+    try {
+      await navigator.clipboard.writeText(payUpiId);
+      setCopiedUpi(true);
+      setTimeout(() => setCopiedUpi(false), 2000);
+    } catch {
+      // Clipboard blocked on insecure contexts
+    }
+  };
 
   const triggerPdfBlobDownload = (url: string, filename: string) => {
     const a = document.createElement('a');
@@ -319,12 +390,99 @@ export const PublicInvoicePage: React.FC<PublicInvoicePageProps> = ({
         }}>
           <FileText size={26} />
         </div>
-        <h2 style={{ margin: '0 0 0.35rem', fontSize: '1.15rem', fontWeight: 800, color: '#0f172a' }}>
+        <h2 style={{ margin: '0 0 0.25rem', fontSize: '1.15rem', fontWeight: 800, color: '#0f172a' }}>
           {sheet.customerName || 'Proforma Invoice PDF'}
         </h2>
-        <p style={{ margin: '0 0 1.25rem', fontSize: '0.86rem', color: '#64748b' }}>
-          Invoice #{resolvedExportData.invoiceNo} &bull; <strong>₹{formatIndianCurrency(grandTotal)}</strong>
+        <p style={{ margin: '0 0 1rem', fontSize: '0.84rem', color: '#64748b' }}>
+          {payCompanyName} &bull; Invoice #{resolvedExportData.invoiceNo}
         </p>
+
+        {payUpiId && (
+          <div
+            style={{
+              backgroundColor: '#f0fdf4',
+              border: '1.5px solid #86efac',
+              borderRadius: '12px',
+              padding: '0.9rem',
+              marginBottom: '1rem'
+            }}
+          >
+            <div style={{ fontSize: '0.76rem', fontWeight: 700, color: '#166534', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+              Payable Amount
+            </div>
+            <div style={{ fontSize: '1.45rem', fontWeight: 900, color: '#14532d', margin: '0.15rem 0 0.65rem' }}>
+              ₹{formatIndianCurrency(payableAmount > 0 ? payableAmount : grandTotal)}
+            </div>
+
+            {upiPayUri && (
+              <a
+                href={upiPayUri}
+                style={{
+                  width: '100%',
+                  backgroundColor: '#16a34a',
+                  color: '#ffffff',
+                  border: 'none',
+                  borderRadius: '10px',
+                  padding: '0.8rem 1rem',
+                  fontSize: '0.92rem',
+                  fontWeight: 800,
+                  textDecoration: 'none',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: '0.45rem',
+                  boxSizing: 'border-box',
+                  marginBottom: '0.65rem'
+                }}
+              >
+                <Smartphone size={18} />
+                <span>Pay via PhonePe / GPay / UPI</span>
+              </a>
+            )}
+
+            {paymentQrUrl && (
+              <div style={{ margin: '0.35rem auto 0.6rem', backgroundColor: '#ffffff', padding: '0.55rem', borderRadius: '10px', display: 'inline-block', border: '1px solid #dcfce7' }}>
+                <img
+                  src={paymentQrUrl}
+                  alt="UPI Payment QR Code"
+                  style={{ width: '150px', height: '150px', display: 'block' }}
+                />
+              </div>
+            )}
+
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
+              <span style={{ fontSize: '0.82rem', fontWeight: 700, color: '#1e293b', fontFamily: 'monospace', backgroundColor: '#ffffff', padding: '0.3rem 0.55rem', borderRadius: '6px', border: '1px solid #cbd5e1' }}>
+                {payUpiId}
+              </span>
+              <button
+                type="button"
+                onClick={handleCopyUpi}
+                style={{
+                  backgroundColor: copiedUpi ? '#15803d' : '#ffffff',
+                  color: copiedUpi ? '#ffffff' : '#0f172a',
+                  border: '1px solid #cbd5e1',
+                  borderRadius: '6px',
+                  padding: '0.3rem 0.6rem',
+                  fontSize: '0.78rem',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '0.25rem'
+                }}
+              >
+                {copiedUpi ? <Check size={13} /> : <Copy size={13} />}
+                <span>{copiedUpi ? 'Copied' : 'Copy UPI ID'}</span>
+              </button>
+            </div>
+
+            {payBankAccountNo && (
+              <div style={{ marginTop: '0.65rem', paddingTop: '0.55rem', borderTop: '1px dashed #bbf7d0', fontSize: '0.75rem', color: '#334155', lineHeight: 1.45 }}>
+                <strong>{payBankName}</strong> &bull; A/c: <strong>{payBankAccountNo}</strong> &bull; {payBankIfsc}
+              </div>
+            )}
+          </div>
+        )}
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
           <button

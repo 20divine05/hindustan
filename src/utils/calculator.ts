@@ -856,3 +856,15 @@ export function formatInvoiceTimestamp(iso?: string): string {
     hour12: true
   });
 }
+
+/** Formats phone text into international WhatsApp digits (prepends 91 for 10-digit Indian numbers). */
+export function extractWhatsAppDigits(phoneStr: string): string {
+  let digits = (phoneStr || '').replace(/\D/g, '');
+  if (digits.startsWith('0') && digits.length === 11) {
+    digits = digits.slice(1);
+  }
+  if (digits.length === 10) {
+    digits = `91${digits}`;
+  }
+  return digits.length >= 10 ? digits : '';
+}

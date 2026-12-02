@@ -14,16 +14,20 @@ import {
   FileText,
   CheckSquare,
   Square,
-  Share2
+  Share2,
+  MessageCircle,
+  Phone,
+  X
 } from 'lucide-react';
 import type { MeasurementSheet, BusinessSettings } from '../types';
 import { dbService } from '../services/db';
-import { formatCompact, formatValue, formatInvoiceTimestamp } from '../utils/calculator';
+import { extractWhatsAppDigits, formatCompact, formatValue, formatInvoiceTimestamp } from '../utils/calculator';
 import { formatIndianCurrency } from '../utils/indianNumberWords';
 import { useAuth } from '../contexts/AuthContext';
 import { ConfirmModal } from '../components/ConfirmModal';
 import { ProformaInvoiceModal } from '../components/ProformaInvoiceModal';
 import { exportSheetToPdf, shareInvoicePdfFile } from '../utils/exportPdf';
+import { DEFAULT_TESTING_UPI_ID, resolveBusinessSettings } from '../utils/businessSettings';
 
 interface HistoryPageProps {
   onOpenSheet: (sheet: MeasurementSheet) => void;
@@ -50,6 +54,102 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
   const [proformaSheet, setProformaSheet] = useState<MeasurementSheet | null>(null);
   const [sharingId, setSharingId] = useState<string | null>(null);
   const [shareNotice, setShareNotice] = useState<string | null>(null);
+  const [paymentPrompt, setPaymentPrompt] = useState<{
+    sheet: MeasurementSheet;
+    phone: string;
+    amount: string;
+    upiId: string;
+    error?: string;
+    sending?: boolean;
+  } | null>(null);
+
+  const openPaymentPromptForSheet = (target: MeasurementSheet) => {
+    const biz = resolveBusinessSettings(businessSettings);
+    const grandTotal = target.finalGrandTotal ?? target.proformaExportData?.finalGrandTotal ?? 0;
+    const advance = target.advanceAmount ?? target.proformaExportData?.advanceAmount ?? 0;
+    const balance = Math.max(0, Math.round((grandTotal - advance) * 100) / 100);
+    setPaymentPrompt({
+      sheet: target,
+      phone: (target.customerPhone || target.consigneePhone || '').trim(),
+      amount: balance > 0 ? String(balance) : '',
+      upiId: (target.proformaExportData?.upiId as string) || biz.upiId || DEFAULT_TESTING_UPI_ID
+    });
+  };
+
+  const handleSendConfirmedPaymentWhatsApp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!paymentPrompt) return;
+    const digits = extractWhatsAppDigits(paymentPrompt.phone);
+    if (!digits) {
+      setPaymentPrompt({ ...paymentPrompt, error: 'Please enter a valid 10-digit WhatsApp / mobile number.' });
+      return;
+    }
+    const cleanUpi = paymentPrompt.upiId.trim();
+    if (!cleanUpi || !cleanUpi.includes('@')) {
+      setPaymentPrompt({ ...paymentPrompt, error: 'Please enter a valid UPI ID (e.g. 9986580923@ibl).' });
+      return;
+    }
+
+    setPaymentPrompt({ ...paymentPrompt, sending: true, error: undefined });
+    const biz = resolveBusinessSettings(businessSettings);
+    const amountNum = parseFloat(paymentPrompt.amount);
+    const validAmt = !Number.isNaN(amountNum) && amountNum > 0 ? Math.round(amountNum * 100) / 100 : 0;
+
+    // Persist phone & business UPI snapshot onto sheet so the customer's payment link reads exact cloud data
+    const uid = user?.id || 'guest';
+    const updatedSheetPayload: MeasurementSheet = {
+      ...paymentPrompt.sheet,
+      isConfirmed: true,
+      customerPhone: paymentPrompt.phone.trim() || paymentPrompt.sheet.customerPhone,
+      proformaExportData: {
+        ...(paymentPrompt.sheet.proformaExportData || {}),
+        sellerCompanyName: biz.companyName,
+        upiId: cleanUpi,
+        bankHolder: biz.bankAccountHolder,
+        bankName: biz.bankName,
+        bankAccountNo: biz.bankAccountNo,
+        bankIfsc: biz.bankBranchIfsc
+      }
+    };
+
+    let savedSheet = updatedSheetPayload;
+    try {
+      const res = await dbService.saveSheet(updatedSheetPayload, uid);
+      savedSheet = res.sheet;
+      setSheets((prev) => prev.map((s) => (s.id === savedSheet.id ? savedSheet : s)));
+      onSheetUpdated?.(savedSheet);
+    } catch (err) {
+      console.warn('Could not sync payment snapshot before WhatsApp redirect:', err);
+    }
+
+    const origin = typeof window !== 'undefined' ? window.location.origin : '';
+    const amtParam = validAmt > 0 ? `&amt=${encodeURIComponent(validAmt.toFixed(2))}` : '';
+    const payUrl = `${origin}/?invoice=${encodeURIComponent(savedSheet.id)}&pay=1${amtParam}`;
+    const refLabel = savedSheet.referenceNumber || savedSheet.sheetName || 'Order';
+    const custLabel = (savedSheet.customerName || 'Valued Customer').trim();
+    const amountLine = validAmt > 0 ? `*Payable Amount:* ₹${formatIndianCurrency(validAmt)}\n` : '';
+
+    const message =
+      `*${biz.companyName}*\n` +
+      `Hello ${custLabel}, your order (*${refLabel}*) is *Confirmed*.\n\n` +
+      amountLine +
+      `*Pay via PhonePe / GPay / UPI:* ${cleanUpi}\n\n` +
+      `*Tap here to Pay Now & View Invoice:*\n${payUrl}\n\n` +
+      `Thank you for your business!`;
+
+    const waUrl = `https://wa.me/${digits}?text=${encodeURIComponent(message)}`;
+    setPaymentPrompt(null);
+
+    const isMobile = /Android|iPhone|iPad|iPod|webOS|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent || '');
+    if (isMobile) {
+      window.location.href = waUrl;
+    } else {
+      const opened = window.open(waUrl, '_blank', 'noopener,noreferrer');
+      if (!opened) {
+        window.location.href = waUrl;
+      }
+    }
+  };
 
   const handleSharePdf = async (sheet: MeasurementSheet) => {
     setSharingId(sheet.id);
@@ -127,6 +227,10 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
       prev.map((s) => (s.id === res.sheet.id ? res.sheet : s))
     );
     onSheetUpdated?.(res.sheet);
+
+    if (newStatus) {
+      openPaymentPromptForSheet(res.sheet);
+    }
   };
 
   const confirmDelete = async () => {
@@ -872,6 +976,108 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
           businessSettings={businessSettings}
           onUpdateSheet={handleUpdateFromProforma}
         />
+      )}
+
+      {/* Confirm Order -> Send PhonePe / GPay / UPI Payment Request Modal */}
+      {paymentPrompt && (
+        <div className="modal-overlay" onClick={() => setPaymentPrompt(null)}>
+          <div
+            className="modal-content"
+            style={{ maxWidth: '430px', padding: '1.25rem' }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.85rem', borderBottom: '1px solid var(--border-light)', paddingBottom: '0.6rem' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
+                <MessageCircle size={18} color="#16a34a" />
+                <h3 style={{ margin: 0, fontSize: '1.05rem', fontWeight: 800 }}>
+                  Send Payment Request
+                </h3>
+              </div>
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={() => setPaymentPrompt(null)}
+                style={{ padding: '4px' }}
+              >
+                <X size={17} />
+              </button>
+            </div>
+
+            <p style={{ margin: '0 0 0.85rem', fontSize: '0.84rem', color: 'var(--text-muted)' }}>
+              Order for <strong>{paymentPrompt.sheet.customerName || 'Direct Customer'}</strong> ({paymentPrompt.sheet.referenceNumber || 'Order'}) is marked Confirmed. Send a WhatsApp payment message to receive directly on PhonePe / Google Pay:
+            </p>
+
+            <form onSubmit={handleSendConfirmedPaymentWhatsApp} style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+              <div>
+                <label style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.8rem', fontWeight: 700, color: 'var(--text-main)', marginBottom: '0.25rem' }}>
+                  <Phone size={13} color="var(--primary-600)" /> Customer WhatsApp Number:
+                </label>
+                <input
+                  type="tel"
+                  value={paymentPrompt.phone}
+                  onChange={(e) => setPaymentPrompt({ ...paymentPrompt, phone: e.target.value, error: undefined })}
+                  placeholder="Enter 10-digit mobile number"
+                  autoFocus
+                  required
+                />
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.65rem' }}>
+                <div>
+                  <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 700, color: 'var(--text-main)', marginBottom: '0.25rem' }}>
+                    Amount to Pay (₹):
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    step="any"
+                    value={paymentPrompt.amount}
+                    onChange={(e) => setPaymentPrompt({ ...paymentPrompt, amount: e.target.value, error: undefined })}
+                    placeholder="Balance amount"
+                  />
+                </div>
+
+                <div>
+                  <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 700, color: 'var(--text-main)', marginBottom: '0.25rem' }}>
+                    Your UPI ID:
+                  </label>
+                  <input
+                    type="text"
+                    value={paymentPrompt.upiId}
+                    onChange={(e) => setPaymentPrompt({ ...paymentPrompt, upiId: e.target.value, error: undefined })}
+                    placeholder="9986580923@ibl"
+                    required
+                  />
+                </div>
+              </div>
+
+              {paymentPrompt.error && (
+                <div style={{ fontSize: '0.8rem', color: '#dc2626', fontWeight: 600 }}>
+                  {paymentPrompt.error}
+                </div>
+              )}
+
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', marginTop: '0.25rem', flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => setPaymentPrompt(null)}
+                >
+                  Skip for Now
+                </button>
+                <button
+                  type="submit"
+                  className="btn btn-primary btn-sm"
+                  disabled={paymentPrompt.sending}
+                  style={{ backgroundColor: '#16a34a', borderColor: '#15803d', display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}
+                >
+                  <MessageCircle size={15} />
+                  <span>{paymentPrompt.sending ? 'Opening WhatsApp...' : 'Send on WhatsApp'}</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
       )}
     </div>
   );

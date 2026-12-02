@@ -102,6 +102,7 @@ export interface ProformaInvoiceExportData {
   bankAccountNo?: string;
   bankIfsc?: string;
   upiId?: string;
+  sellerCompanyName?: string;
   attachedFiles?: MeasurementSheetAttachment[];
   pageOrder?: string[];
 }
