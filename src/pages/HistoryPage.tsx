@@ -1092,38 +1092,42 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
                   <FileText size={13} /> Invoice
                 </button>
 
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  title={sheet.isConfirmed ? "Confirmed (Buyer ready to buy) - Click to unmark" : "Mark as Confirmed (Buyer ready to buy)"}
-                  style={{
-                    ...uniformCardBtnStyle,
-                    color: sheet.isConfirmed ? '#ffffff' : '#1e293b',
-                    backgroundColor: sheet.isConfirmed ? '#16a34a' : '#f1f5f9',
-                    border: sheet.isConfirmed ? '1.5px solid #15803d' : '1.5px solid #cbd5e1',
-                    boxShadow: sheet.isConfirmed ? '0 2px 6px rgba(22, 163, 74, 0.25)' : 'none'
-                  }}
-                  onClick={() => handleToggleConfirmed(sheet.id, sheet.isConfirmed)}
-                >
-                  {sheet.isConfirmed ? <CheckSquare size={13} /> : <Square size={13} />}
-                  <span>{sheet.isConfirmed ? 'Confirmed' : 'Confirm'}</span>
-                </button>
+                <div style={{ gridColumn: '2 / 4', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    title={sheet.isConfirmed ? "Confirmed (Buyer ready to buy) - Click to unmark" : "Mark as Confirmed (Buyer ready to buy)"}
+                    style={{
+                      ...uniformCardBtnStyle,
+                      width: 'auto',
+                      flex: 1,
+                      color: sheet.isConfirmed ? '#ffffff' : '#1e293b',
+                      backgroundColor: sheet.isConfirmed ? '#16a34a' : '#f1f5f9',
+                      border: sheet.isConfirmed ? '1.5px solid #15803d' : '1.5px solid #cbd5e1',
+                      boxShadow: sheet.isConfirmed ? '0 2px 6px rgba(22, 163, 74, 0.25)' : 'none'
+                    }}
+                    onClick={() => handleToggleConfirmed(sheet.id, sheet.isConfirmed)}
+                  >
+                    {sheet.isConfirmed ? <CheckSquare size={13} /> : <Square size={13} />}
+                    <span>{sheet.isConfirmed ? 'Confirmed' : 'Confirm'}</span>
+                  </button>
 
-                <button
-                  type="button"
-                  className="btn btn-ghost btn-sm"
-                  title="Delete"
-                  style={{
-                    width: '36px',
-                    height: '36px',
-                    padding: 0,
-                    justifySelf: 'end',
-                    color: 'var(--danger-500, #dc2626)'
-                  }}
-                  onClick={() => setSheetToDelete(sheet)}
-                >
-                  <Trash2 size={15} />
-                </button>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    title="Delete"
+                    style={{
+                      width: '36px',
+                      height: '36px',
+                      padding: 0,
+                      flexShrink: 0,
+                      color: 'var(--danger-500, #dc2626)'
+                    }}
+                    onClick={() => setSheetToDelete(sheet)}
+                  >
+                    <Trash2 size={15} />
+                  </button>
+                </div>
               </div>
             </div>
           ))}
