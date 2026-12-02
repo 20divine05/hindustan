@@ -841,12 +841,14 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
                         <button
                           type="button"
                           className="btn btn-secondary btn-sm"
-                          title="Share PDF directly"
-                          disabled={sharingId === sheet.id}
-                          style={{ ...uniformTableIconBtnStyle, color: '#2563eb', opacity: sharingId === sheet.id ? 0.55 : 1 }}
-                          onClick={() => handleSharePdf(sheet)}
+                          title="View & Print Proforma Invoice (Tally Format)"
+                          style={{ ...uniformTableIconBtnStyle, color: '#10b981' }}
+                          onClick={async () => {
+                            const full = await loadFullSheet(sheet);
+                            if (full) setProformaSheet(full);
+                          }}
                         >
-                          <Share2 size={14} />
+                          <FileText size={14} />
                         </button>
 
                         <button
@@ -865,14 +867,12 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
                         <button
                           type="button"
                           className="btn btn-secondary btn-sm"
-                          title="View & Print Proforma Invoice (Tally Format)"
-                          style={{ ...uniformTableIconBtnStyle, color: '#10b981' }}
-                          onClick={async () => {
-                            const full = await loadFullSheet(sheet);
-                            if (full) setProformaSheet(full);
-                          }}
+                          title="Share PDF directly"
+                          disabled={sharingId === sheet.id}
+                          style={{ ...uniformTableIconBtnStyle, color: '#2563eb', opacity: sharingId === sheet.id ? 0.55 : 1 }}
+                          onClick={() => handleSharePdf(sheet)}
                         >
-                          <FileText size={14} />
+                          <Share2 size={14} />
                         </button>
 
                         <button
@@ -1058,12 +1058,14 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
                 <button
                   type="button"
                   className="btn btn-secondary btn-sm"
-                  title="Share PDF directly"
-                  disabled={sharingId === sheet.id}
-                  style={{ ...uniformCardBtnStyle, color: '#2563eb', opacity: sharingId === sheet.id ? 0.55 : 1 }}
-                  onClick={() => handleSharePdf(sheet)}
+                  title="Proforma Invoice"
+                  style={{ ...uniformCardBtnStyle, color: '#059669' }}
+                  onClick={async () => {
+                    const full = await loadFullSheet(sheet);
+                    if (full) setProformaSheet(full);
+                  }}
                 >
-                  <Share2 size={13} /> Share
+                  <FileText size={13} /> Invoice
                 </button>
 
                 <button
@@ -1082,14 +1084,12 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
                 <button
                   type="button"
                   className="btn btn-secondary btn-sm"
-                  title="Proforma Invoice"
-                  style={{ ...uniformCardBtnStyle, color: '#059669' }}
-                  onClick={async () => {
-                    const full = await loadFullSheet(sheet);
-                    if (full) setProformaSheet(full);
-                  }}
+                  title="Share PDF directly"
+                  disabled={sharingId === sheet.id}
+                  style={{ ...uniformCardBtnStyle, color: '#2563eb', opacity: sharingId === sheet.id ? 0.55 : 1 }}
+                  onClick={() => handleSharePdf(sheet)}
                 >
-                  <FileText size={13} /> Invoice
+                  <Share2 size={13} /> Share
                 </button>
 
                 <div style={{ gridColumn: '2 / 4', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
