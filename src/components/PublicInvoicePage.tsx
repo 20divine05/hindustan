@@ -24,7 +24,9 @@ export const PublicInvoicePage: React.FC<PublicInvoicePageProps> = ({
   const biz = resolveBusinessSettings(businessSettings);
   const urlSearch = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
   const isPayMode = urlSearch?.get('pay') === '1';
-  const requestedAmtParam = parseFloat(urlSearch?.get('amt') || '');
+  const rawAmtParam = (urlSearch?.get('amt') || '').trim();
+  const isOpenAmount = rawAmtParam === 'open' || rawAmtParam === '0';
+  const requestedAmtParam = isOpenAmount ? NaN : parseFloat(rawAmtParam);
   const [sheet, setSheet] = useState<MeasurementSheet | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -225,24 +227,26 @@ export const PublicInvoicePage: React.FC<PublicInvoicePageProps> = ({
     0,
     Math.round((grandTotalForPay - (resolvedExportData?.advanceAmount || sheet?.advanceAmount || 0)) * 100) / 100
   );
-  const payableAmount = !Number.isNaN(requestedAmtParam) && requestedAmtParam > 0
-    ? Math.round(requestedAmtParam * 100) / 100
-    : balanceDue;
+  const payableAmount = isOpenAmount
+    ? 0
+    : (!Number.isNaN(requestedAmtParam) && requestedAmtParam > 0
+        ? Math.round(requestedAmtParam * 100) / 100
+        : balanceDue);
 
   const upiPayUri = useMemo(
     () =>
       buildUpiPayUri({
         upiId: payUpiId,
         payeeName: payCompanyName,
-        amount: payableAmount > 0 ? payableAmount : undefined
+        amount: !isOpenAmount && payableAmount > 0 ? payableAmount : undefined
       }),
-    [payUpiId, payCompanyName, payableAmount]
+    [payUpiId, payCompanyName, payableAmount, isOpenAmount]
   );
 
   useEffect(() => {
     let active = true;
     if (!sheet || !payUpiId) return;
-    generateUpiQrDataUrl(payUpiId, payCompanyName, payableAmount > 0 ? payableAmount : undefined)
+    generateUpiQrDataUrl(payUpiId, payCompanyName, !isOpenAmount && payableAmount > 0 ? payableAmount : undefined)
       .then((qr) => {
         if (active) setPaymentQrUrl(qr);
       })
@@ -252,7 +256,7 @@ export const PublicInvoicePage: React.FC<PublicInvoicePageProps> = ({
     return () => {
       active = false;
     };
-  }, [sheet, payUpiId, payCompanyName, payableAmount]);
+  }, [sheet, payUpiId, payCompanyName, payableAmount, isOpenAmount]);
 
   const handleCopyUpi = async () => {
     try {
@@ -408,11 +412,21 @@ export const PublicInvoicePage: React.FC<PublicInvoicePageProps> = ({
             }}
           >
             <div style={{ fontSize: '0.76rem', fontWeight: 700, color: '#166534', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-              Payable Amount
+              {isOpenAmount ? 'Order Total (Pay Custom Amount)' : (payableAmount > 0 && payableAmount < grandTotal ? 'Online Amount to Pay' : 'Payable Amount')}
             </div>
-            <div style={{ fontSize: '1.45rem', fontWeight: 900, color: '#14532d', margin: '0.15rem 0 0.65rem' }}>
-              ₹{formatIndianCurrency(payableAmount > 0 ? payableAmount : grandTotal)}
+            <div style={{ fontSize: '1.45rem', fontWeight: 900, color: '#14532d', margin: '0.15rem 0 0.25rem' }}>
+              ₹{formatIndianCurrency(!isOpenAmount && payableAmount > 0 ? payableAmount : grandTotal)}
             </div>
+            {((!isOpenAmount && payableAmount > 0 && payableAmount < grandTotal) || isOpenAmount) && (
+              <div style={{ fontSize: '0.75rem', color: '#166534', fontWeight: 600, marginBottom: '0.55rem' }}>
+                {isOpenAmount
+                  ? 'Enter your online payment amount inside PhonePe / GPay'
+                  : `Order Total: ₹${formatIndianCurrency(grandTotal)}`}
+              </div>
+            )}
+            {!isOpenAmount && !(payableAmount > 0 && payableAmount < grandTotal) && (
+              <div style={{ marginBottom: '0.4rem' }} />
+            )}
 
             {upiPayUri && (
               <a
@@ -436,7 +450,11 @@ export const PublicInvoicePage: React.FC<PublicInvoicePageProps> = ({
                 }}
               >
                 <Smartphone size={18} />
-                <span>Pay via PhonePe / GPay / UPI</span>
+                <span>
+                  {!isOpenAmount && payableAmount > 0
+                    ? `Pay ₹${formatIndianCurrency(payableAmount)} via PhonePe / GPay / UPI`
+                    : 'Pay via PhonePe / GPay / UPI'}
+                </span>
               </a>
             )}
 

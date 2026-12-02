@@ -90,10 +90,17 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
       return;
     }
 
+    const rawAmtStr = paymentPrompt.amount.trim();
+    const amountNum = rawAmtStr === '' ? NaN : parseFloat(rawAmtStr);
+    if (rawAmtStr !== '' && (Number.isNaN(amountNum) || amountNum < 0)) {
+      setPaymentPrompt({ ...paymentPrompt, error: 'Please enter a valid amount or leave blank.' });
+      return;
+    }
+    const validAmt = !Number.isNaN(amountNum) && amountNum > 0 ? Math.round(amountNum * 100) / 100 : 0;
+
     setPaymentPrompt({ ...paymentPrompt, sending: true, error: undefined });
     const biz = resolveBusinessSettings(businessSettings);
-    const amountNum = parseFloat(paymentPrompt.amount);
-    const validAmt = !Number.isNaN(amountNum) && amountNum > 0 ? Math.round(amountNum * 100) / 100 : 0;
+    const fullTotal = paymentPrompt.sheet.finalGrandTotal ?? paymentPrompt.sheet.proformaExportData?.finalGrandTotal ?? 0;
 
     // Persist phone & business UPI snapshot onto sheet so the customer's payment link reads exact cloud data
     const uid = user?.id || 'guest';
@@ -123,11 +130,21 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
     }
 
     const origin = typeof window !== 'undefined' ? window.location.origin : '';
-    const amtParam = validAmt > 0 ? `&amt=${encodeURIComponent(validAmt.toFixed(2))}` : '';
+    const amtParam = validAmt > 0 ? `&amt=${encodeURIComponent(validAmt.toFixed(2))}` : '&amt=open';
     const payUrl = `${origin}/?invoice=${encodeURIComponent(savedSheet.id)}&pay=1${amtParam}`;
     const refLabel = savedSheet.referenceNumber || savedSheet.sheetName || 'Order';
     const custLabel = (savedSheet.customerName || 'Valued Customer').trim();
-    const amountLine = validAmt > 0 ? `*Payable Amount:* ₹${formatIndianCurrency(validAmt)}\n` : '';
+
+    let amountLine = '';
+    if (validAmt > 0) {
+      if (fullTotal > 0 && validAmt < fullTotal) {
+        amountLine = `*Order Total:* ₹${formatIndianCurrency(fullTotal)}\n*Online Amount to Pay:* ₹${formatIndianCurrency(validAmt)}\n`;
+      } else {
+        amountLine = `*Payable Amount:* ₹${formatIndianCurrency(validAmt)}\n`;
+      }
+    } else if (fullTotal > 0) {
+      amountLine = `*Order Total:* ₹${formatIndianCurrency(fullTotal)}\n`;
+    }
 
     const message =
       `*${biz.companyName}*\n` +
@@ -979,11 +996,21 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
       )}
 
       {/* Confirm Order -> Send PhonePe / GPay / UPI Payment Request Modal */}
-      {paymentPrompt && (
+      {paymentPrompt && (() => {
+        const promptTotal = paymentPrompt.sheet.finalGrandTotal ?? paymentPrompt.sheet.proformaExportData?.finalGrandTotal ?? 0;
+        const promptAdvance = paymentPrompt.sheet.advanceAmount ?? paymentPrompt.sheet.proformaExportData?.advanceAmount ?? 0;
+        const promptBalance = Math.max(0, Math.round((promptTotal - promptAdvance) * 100) / 100);
+        const promptHalf = Math.round((promptBalance / 2) * 100) / 100;
+        const enteredCustom = parseFloat(paymentPrompt.amount);
+        const remainingCash = !Number.isNaN(enteredCustom) && enteredCustom > 0 && promptBalance > enteredCustom
+          ? Math.round((promptBalance - enteredCustom) * 100) / 100
+          : 0;
+
+        return (
         <div className="modal-overlay" onClick={() => setPaymentPrompt(null)}>
           <div
             className="modal-content"
-            style={{ maxWidth: '430px', padding: '1.25rem' }}
+            style={{ maxWidth: '440px', padding: '1.25rem' }}
             onClick={(e) => e.stopPropagation()}
           >
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.85rem', borderBottom: '1px solid var(--border-light)', paddingBottom: '0.6rem' }}>
@@ -1022,33 +1049,74 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
                 />
               </div>
 
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.65rem' }}>
-                <div>
-                  <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 700, color: 'var(--text-main)', marginBottom: '0.25rem' }}>
-                    Amount to Pay (₹):
+              <div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.25rem', gap: '0.5rem', flexWrap: 'wrap' }}>
+                  <label style={{ fontSize: '0.8rem', fontWeight: 700, color: 'var(--text-main)' }}>
+                    Online Amount to Pay (₹) <span style={{ fontWeight: 500, color: 'var(--text-muted)' }}>(Optional)</span>:
                   </label>
-                  <input
-                    type="number"
-                    min={0}
-                    step="any"
-                    value={paymentPrompt.amount}
-                    onChange={(e) => setPaymentPrompt({ ...paymentPrompt, amount: e.target.value, error: undefined })}
-                    placeholder="Balance amount"
-                  />
+                  {promptBalance > 0 && (
+                    <span style={{ fontSize: '0.74rem', color: 'var(--text-muted)', fontWeight: 600 }}>
+                      Bill Total: ₹{formatIndianCurrency(promptBalance)}
+                    </span>
+                  )}
                 </div>
 
-                <div>
-                  <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 700, color: 'var(--text-main)', marginBottom: '0.25rem' }}>
-                    Your UPI ID:
-                  </label>
-                  <input
-                    type="text"
-                    value={paymentPrompt.upiId}
-                    onChange={(e) => setPaymentPrompt({ ...paymentPrompt, upiId: e.target.value, error: undefined })}
-                    placeholder="9986580923@ibl"
-                    required
-                  />
-                </div>
+                <input
+                  type="number"
+                  min={0}
+                  step="any"
+                  value={paymentPrompt.amount}
+                  onChange={(e) => setPaymentPrompt({ ...paymentPrompt, amount: e.target.value, error: undefined })}
+                  placeholder="Optional: leave blank or enter custom online amount"
+                />
+
+                {promptBalance > 0 && (
+                  <div style={{ display: 'flex', gap: '0.35rem', marginTop: '0.4rem', flexWrap: 'wrap' }}>
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      style={{ padding: '2px 8px', fontSize: '0.72rem' }}
+                      onClick={() => setPaymentPrompt({ ...paymentPrompt, amount: String(promptBalance), error: undefined })}
+                    >
+                      Full (₹{formatIndianCurrency(promptBalance)})
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      style={{ padding: '2px 8px', fontSize: '0.72rem' }}
+                      onClick={() => setPaymentPrompt({ ...paymentPrompt, amount: String(promptHalf), error: undefined })}
+                    >
+                      Half / 50% (₹{formatIndianCurrency(promptHalf)})
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      style={{ padding: '2px 8px', fontSize: '0.72rem', color: 'var(--text-muted)' }}
+                      onClick={() => setPaymentPrompt({ ...paymentPrompt, amount: '', error: undefined })}
+                    >
+                      Optional (Blank)
+                    </button>
+                  </div>
+                )}
+
+                {remainingCash > 0 && (
+                  <div style={{ marginTop: '0.35rem', fontSize: '0.74rem', color: '#0f766e', fontWeight: 600 }}>
+                    Online request: ₹{formatIndianCurrency(enteredCustom)} &bull; Cash / remaining: ₹{formatIndianCurrency(remainingCash)}
+                  </div>
+                )}
+              </div>
+
+              <div>
+                <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 700, color: 'var(--text-main)', marginBottom: '0.25rem' }}>
+                  Your UPI ID (PhonePe / Google Pay):
+                </label>
+                <input
+                  type="text"
+                  value={paymentPrompt.upiId}
+                  onChange={(e) => setPaymentPrompt({ ...paymentPrompt, upiId: e.target.value, error: undefined })}
+                  placeholder="9986580923@ibl"
+                  required
+                />
               </div>
 
               {paymentPrompt.error && (
@@ -1078,7 +1146,8 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
             </form>
           </div>
         </div>
-      )}
+        );
+      })()}
     </div>
   );
 };
