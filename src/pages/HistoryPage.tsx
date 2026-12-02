@@ -314,26 +314,19 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
     setPaymentPrompt({ ...paymentPrompt, sending: true, error: undefined });
     try {
       const savedSheet = await persistPaymentScannerSnapshot(paymentPrompt);
-      const message = buildUpiOnlyMessage(upi, paymentPrompt.amount);
-      const copiedQr = await copyImageDataUrlToClipboard(paymentPrompt.scannerDataUrl);
-      const customerLabel = (savedSheet.customerName || savedSheet.consigneeName || 'customer').trim();
-      const qrFile = dataUrlToFile(paymentPrompt.scannerDataUrl, `${customerLabel}_qr`);
+      const parsedAmt = parseFloat(paymentPrompt.amount);
+      const hasCustomAmt = !isNaN(parsedAmt) && parsedAmt > 0;
+      const origin = typeof window !== 'undefined' ? window.location.origin : '';
+      const amtQuery = hasCustomAmt ? `&amt=${encodeURIComponent(String(parsedAmt))}` : '&amt=open';
+      const qrLink = `${origin}/?invoice=${encodeURIComponent(savedSheet.id)}&qr=1${amtQuery}`;
 
-      if (!copiedQr && typeof document !== 'undefined') {
-        const a = document.createElement('a');
-        a.href = paymentPrompt.scannerDataUrl;
-        a.download = qrFile?.name || 'payment-qr.jpg';
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
-      }
-
-      setShareNotice(
-        copiedQr
-          ? 'QR image copied — paste (Ctrl+V) in WhatsApp along with your UPI ID.'
-          : 'QR image downloaded — attach it in WhatsApp along with your UPI ID.'
-      );
-      setTimeout(() => setShareNotice(null), 6000);
+      const message = [
+        hasCustomAmt ? `Amount: ₹${formatIndianCurrency(parsedAmt)}` : '',
+        upi ? `UPI ID: ${upi}` : '',
+        `UPI QR Code: ${qrLink}`
+      ]
+        .filter(Boolean)
+        .join('\n');
 
       const waUrl = `https://wa.me/${digits}?text=${encodeURIComponent(message)}`;
       setPaymentPrompt(null);

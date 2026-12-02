@@ -4,7 +4,7 @@ import { dbService } from '../services/db';
 import { getProformaInvoicePdfBlob, printProformaInvoicePdf, type ProformaInvoiceExportData } from '../utils/exportPdf';
 import { formatIndianCurrency } from '../utils/indianNumberWords';
 import { calculateRFT, calculateTotals, calculateSheetAmount, calculateSheetSqft, isCftRftOnlyWood, isTimberRftBilled, isTimberSqftBilled, resolveSheetRateUnit, resolveSheetWidth, getCutLogItemSectionHeading, getCutLogItemDescription, sortTimberEntries } from '../utils/calculator';
-import { resolveBusinessSettings } from '../utils/businessSettings';
+import { dataUrlToFile, resolveBusinessSettings } from '../utils/businessSettings';
 import { PAYMENT_QR_BASE64 } from '../utils/paymentQrBase64';
 import type { BusinessSettings, MeasurementSheet } from '../types';
 
@@ -19,7 +19,8 @@ export const PublicInvoicePage: React.FC<PublicInvoicePageProps> = ({
 }) => {
   const biz = resolveBusinessSettings(businessSettings);
   const urlSearch = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
-  const isPayMode = urlSearch?.get('pay') === '1';
+  const isQrOnlyMode = urlSearch?.get('qr') === '1';
+  const isPayMode = isQrOnlyMode || urlSearch?.get('pay') === '1';
   const rawAmtParam = (urlSearch?.get('amt') || '').trim();
   const isOpenAmount = rawAmtParam === 'open' || rawAmtParam === '0';
   const requestedAmtParam = isOpenAmount ? NaN : parseFloat(rawAmtParam);
@@ -31,6 +32,7 @@ export const PublicInvoicePage: React.FC<PublicInvoicePageProps> = ({
   const [showFallback, setShowFallback] = useState(false);
   const [copiedUpi, setCopiedUpi] = useState(false);
   const [copiedBankAcc, setCopiedBankAcc] = useState(false);
+  const [qrDownloaded, setQrDownloaded] = useState(false);
   const didRedirectRef = useRef(false);
 
   useEffect(() => {
@@ -163,6 +165,15 @@ export const PublicInvoicePage: React.FC<PublicInvoicePageProps> = ({
   useEffect(() => {
     if (!sheet || !resolvedExportData) return;
 
+    if (isQrOnlyMode) {
+      if (typeof document !== 'undefined') {
+        const companyTitle = (resolvedExportData.sellerCompanyName || biz.companyName || '').trim();
+        document.title = companyTitle ? `${companyTitle} — UPI QR Code` : 'UPI Payment QR Code';
+      }
+      setShowFallback(true);
+      return;
+    }
+
     const { blob, filename } = getProformaInvoicePdfBlob(sheet, businessSettings, resolvedExportData);
     const url = URL.createObjectURL(blob);
 
@@ -171,7 +182,7 @@ export const PublicInvoicePage: React.FC<PublicInvoicePageProps> = ({
       document.title = pdfTitle;
     }
 
-    // Open the raw PDF directly in browser PDF viewer when NOT in direct pay mode (?pay=1)
+    // Open the raw PDF directly in browser PDF viewer when NOT in direct pay/qr mode
     const ua = typeof navigator !== 'undefined' ? (navigator.userAgent || '') : '';
     const isAndroid = /Android/i.test(ua);
     let redirectAttempted = false;
@@ -199,7 +210,7 @@ export const PublicInvoicePage: React.FC<PublicInvoicePageProps> = ({
         URL.revokeObjectURL(url);
       }
     };
-  }, [sheet, resolvedExportData, businessSettings, isPayMode]);
+  }, [sheet, resolvedExportData, businessSettings, biz.companyName, isPayMode, isQrOnlyMode]);
 
   const triggerPdfBlobDownload = (url: string, filename: string) => {
     const a = document.createElement('a');
@@ -227,7 +238,7 @@ export const PublicInvoicePage: React.FC<PublicInvoicePageProps> = ({
     printProformaInvoicePdf(sheet, businessSettings, resolvedExportData);
   };
 
-  if (loading || (!error && sheet && resolvedExportData && !showFallback)) {
+  if (loading || (!error && sheet && resolvedExportData && !showFallback && !isQrOnlyMode)) {
     return (
       <div style={{
         minHeight: '100vh',
@@ -303,6 +314,19 @@ export const PublicInvoicePage: React.FC<PublicInvoicePageProps> = ({
     : (!isNaN(requestedAmtParam) && requestedAmtParam > 0
         ? requestedAmtParam
         : Math.max(0, Math.round((grandTotal - (resolvedExportData.advanceAmount || 0)) * 100) / 100));
+
+  const handleDownloadQrCode = () => {
+    const file = dataUrlToFile(scannerSrc, `${payCompanyName || 'upi'}_payment_qr`);
+    if (file && typeof URL !== 'undefined') {
+      const blobUrl = URL.createObjectURL(file);
+      triggerPdfBlobDownload(blobUrl, file.name);
+      setTimeout(() => URL.revokeObjectURL(blobUrl), 10000);
+    } else {
+      triggerPdfBlobDownload(scannerSrc, `${payCompanyName || 'upi'}_payment_qr.png`);
+    }
+    setQrDownloaded(true);
+    setTimeout(() => setQrDownloaded(false), 2500);
+  };
 
   const copyTextValue = async (text: string, which: 'upi' | 'bank') => {
     if (!text) return;
@@ -398,8 +422,8 @@ export const PublicInvoicePage: React.FC<PublicInvoicePageProps> = ({
             src={scannerSrc}
             alt="Payment Scanner QR Code"
             style={{
-              width: '188px',
-              height: '188px',
+              width: '210px',
+              height: '210px',
               objectFit: 'contain',
               borderRadius: '10px',
               border: '1px solid #cbd5e1',
@@ -410,22 +434,25 @@ export const PublicInvoicePage: React.FC<PublicInvoicePageProps> = ({
 
           <button
             type="button"
-            onClick={() => triggerPdfBlobDownload(scannerSrc, `${payCompanyName || 'payment'}_scanner.jpg`)}
+            onClick={handleDownloadQrCode}
             style={{
-              backgroundColor: '#ffffff',
-              color: '#0f172a',
-              border: '1px solid #cbd5e1',
-              borderRadius: '8px',
-              padding: '0.45rem 0.85rem',
-              fontSize: '0.78rem',
-              fontWeight: 700,
+              width: '100%',
+              backgroundColor: qrDownloaded ? '#15803d' : '#16a34a',
+              color: '#ffffff',
+              border: 'none',
+              borderRadius: '10px',
+              padding: '0.68rem 1rem',
+              fontSize: '0.86rem',
+              fontWeight: 800,
               cursor: 'pointer',
               display: 'inline-flex',
               alignItems: 'center',
-              gap: '0.35rem'
+              justifyContent: 'center',
+              gap: '0.4rem'
             }}
           >
-            <Download size={14} /> Save Scanner QR Image
+            {qrDownloaded ? <Check size={16} /> : <Download size={16} />}
+            <span>{qrDownloaded ? 'QR Code Downloaded!' : 'Download QR Code'}</span>
           </button>
 
           {payUpiId && (
@@ -471,7 +498,7 @@ export const PublicInvoicePage: React.FC<PublicInvoicePageProps> = ({
             </div>
           )}
 
-          {payBankAcc && (
+          {!isQrOnlyMode && payBankAcc && (
             <div
               style={{
                 width: '100%',
@@ -514,53 +541,55 @@ export const PublicInvoicePage: React.FC<PublicInvoicePageProps> = ({
           )}
         </div>
 
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
-          <button
-            type="button"
-            onClick={handleDownloadPdf}
-            style={{
-              width: '100%',
-              backgroundColor: '#dc2626',
-              color: '#ffffff',
-              border: 'none',
-              borderRadius: '10px',
-              padding: '0.8rem 1rem',
-              fontSize: '0.92rem',
-              fontWeight: 800,
-              cursor: 'pointer',
-              display: 'inline-flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: '0.45rem'
-            }}
-          >
-            <FileDown size={18} />
-            <span>Open / Download PDF ({pdfFilename})</span>
-          </button>
+        {!isQrOnlyMode && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
+            <button
+              type="button"
+              onClick={handleDownloadPdf}
+              style={{
+                width: '100%',
+                backgroundColor: '#dc2626',
+                color: '#ffffff',
+                border: 'none',
+                borderRadius: '10px',
+                padding: '0.8rem 1rem',
+                fontSize: '0.92rem',
+                fontWeight: 800,
+                cursor: 'pointer',
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: '0.45rem'
+              }}
+            >
+              <FileDown size={18} />
+              <span>Open / Download PDF ({pdfFilename})</span>
+            </button>
 
-          <button
-            type="button"
-            onClick={handlePrint}
-            style={{
-              width: '100%',
-              backgroundColor: '#f1f5f9',
-              color: '#0f172a',
-              border: '1px solid #cbd5e1',
-              borderRadius: '10px',
-              padding: '0.75rem 1rem',
-              fontSize: '0.9rem',
-              fontWeight: 700,
-              cursor: 'pointer',
-              display: 'inline-flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: '0.45rem'
-            }}
-          >
-            <Printer size={17} />
-            <span>Print Original PDF</span>
-          </button>
-        </div>
+            <button
+              type="button"
+              onClick={handlePrint}
+              style={{
+                width: '100%',
+                backgroundColor: '#f1f5f9',
+                color: '#0f172a',
+                border: '1px solid #cbd5e1',
+                borderRadius: '10px',
+                padding: '0.75rem 1rem',
+                fontSize: '0.9rem',
+                fontWeight: 700,
+                cursor: 'pointer',
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: '0.45rem'
+              }}
+            >
+              <Printer size={17} />
+              <span>Print Original PDF</span>
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );
