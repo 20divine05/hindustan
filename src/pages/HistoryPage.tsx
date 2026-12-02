@@ -655,134 +655,65 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
                 gap: '0.45rem'
               }}
             >
-              {/* Header: Sheet Name, Ref & Date */}
+              {/* Header: Customer Name (left) & Created Date/Time (top-right), with Ref No & Created By below */}
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '0.5rem' }}>
                 <div style={{ flex: 1, minWidth: 0 }}>
-                  {editingSheet?.id === sheet.id ? (
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', marginBottom: '0.25rem' }}>
-                      <input
-                        type="text"
-                        value={editingSheet.name}
-                        onChange={(e) => setEditingSheet({ ...editingSheet, name: e.target.value })}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter') handleRenameSubmit(sheet.id, editingSheet.name);
-                          if (e.key === 'Escape') setEditingSheet(null);
-                        }}
-                        autoFocus
-                        style={{ fontSize: '0.85rem', padding: '0.2rem 0.4rem', width: '100%' }}
-                      />
-                      <button
-                        type="button"
-                        className="btn btn-primary btn-sm"
-                        style={{ padding: '2px 6px', fontSize: '0.72rem' }}
-                        onClick={() => handleRenameSubmit(sheet.id, editingSheet.name)}
-                      >
-                        Save
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-ghost btn-sm"
-                        style={{ padding: '2px 4px', fontSize: '0.72rem' }}
-                        onClick={() => setEditingSheet(null)}
-                      >
-                        ✕
-                      </button>
-                    </div>
-                  ) : (
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', flexWrap: 'wrap' }}>
-                      <span style={{ fontSize: '0.75rem', fontWeight: 800, color: 'var(--primary-700)', fontFamily: 'var(--font-mono)' }}>
-                        #{index + 1}
-                      </span>
-                      <strong
-                        style={{
-                          fontSize: '0.9rem',
-                          color: 'var(--text-main)',
-                          fontWeight: 800,
-                          cursor: 'pointer',
-                          overflow: 'hidden',
-                          textOverflow: 'ellipsis',
-                          whiteSpace: 'nowrap'
-                        }}
-                        onClick={async () => {
-                          const full = await loadFullSheet(sheet);
-                          if (full) onOpenSheet(full);
-                        }}
-                      >
-                        {sheet.sheetName}
-                      </strong>
-                      {sheet.isConfirmed && (
-                        <span
-                          style={{
-                            fontSize: '0.65rem',
-                            fontWeight: 800,
-                            color: '#15803d',
-                            backgroundColor: '#dcfce7',
-                            border: '1px solid #86efac',
-                            padding: '1px 5px',
-                            borderRadius: '3px',
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            gap: '2px'
-                          }}
-                        >
-                          ✓ Confirmed
-                        </span>
-                      )}
-                      <button
-                        type="button"
-                        className="btn btn-ghost btn-sm"
-                        style={{ padding: '2px', color: 'var(--text-subtle)' }}
-                        title="Rename sheet"
-                        onClick={() => setEditingSheet({ id: sheet.id, name: sheet.sheetName })}
-                      >
-                        <Edit2 size={11} />
-                      </button>
-                    </div>
-                  )}
-
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.72rem', color: 'var(--text-muted)' }}>
-                    <span style={{ fontFamily: 'var(--font-mono)' }}>{sheet.referenceNumber || 'NO-REF'}</span>
-                    <span>•</span>
-                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '2px' }}>
-                      <User size={11} color="var(--primary-600)" />
-                      {sheet.customerName || 'Direct Customer'}
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', flexWrap: 'wrap' }}>
+                    <span style={{ fontSize: '0.75rem', fontWeight: 800, color: 'var(--primary-700)', fontFamily: 'var(--font-mono)' }}>
+                      #{index + 1}
                     </span>
+                    <strong
+                      style={{
+                        fontSize: '0.95rem',
+                        color: 'var(--text-main)',
+                        fontWeight: 800,
+                        cursor: 'pointer',
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                        whiteSpace: 'nowrap'
+                      }}
+                      onClick={async () => {
+                        const full = await loadFullSheet(sheet);
+                        if (full) onOpenSheet(full);
+                      }}
+                    >
+                      {sheet.customerName || 'Direct Customer'}
+                    </strong>
+                    {sheet.isConfirmed && (
+                      <span
+                        style={{
+                          fontSize: '0.65rem',
+                          fontWeight: 800,
+                          color: '#15803d',
+                          backgroundColor: '#dcfce7',
+                          border: '1px solid #86efac',
+                          padding: '1px 5px',
+                          borderRadius: '3px',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '2px'
+                        }}
+                      >
+                        ✓ Confirmed
+                      </span>
+                    )}
+                  </div>
+
+                  <div style={{ fontSize: '0.72rem', fontFamily: 'var(--font-mono)', color: 'var(--text-muted)', marginTop: '0.15rem' }}>
+                    {sheet.referenceNumber || 'NO-REF'}
+                  </div>
+
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.25rem', fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-main)', marginTop: '0.2rem' }}>
+                    <User size={11} color="var(--primary-600)" />
+                    <span>Created by: {sheet.createdByName || '—'}</span>
                   </div>
                 </div>
 
-                <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', whiteSpace: 'nowrap', display: 'flex', alignItems: 'center', gap: '2px' }}>
-                  <Calendar size={11} /> {sheet.measurementDate}
+                <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)', fontFamily: 'var(--font-mono)', whiteSpace: 'nowrap', display: 'flex', alignItems: 'center', gap: '3px', flexShrink: 0 }}>
+                  <Clock size={11} color="var(--primary-600)" />
+                  <span>{formatInvoiceTimestamp(sheet.invoiceStartedAt || sheet.createdAt) || sheet.measurementDate}</span>
                 </div>
               </div>
-
-              {(sheet.createdByName || sheet.invoiceStartedAt || sheet.createdAt) && (
-                <div
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    flexWrap: 'wrap',
-                    gap: '0.35rem 0.65rem',
-                    fontSize: '0.73rem',
-                    color: 'var(--text-muted)',
-                    backgroundColor: 'rgba(241, 245, 249, 0.7)',
-                    border: '1px solid var(--border-light, #e2e8f0)',
-                    borderRadius: '6px',
-                    padding: '0.3rem 0.55rem'
-                  }}
-                >
-                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.25rem', fontWeight: 700, color: 'var(--text-main)' }}>
-                    <User size={11} color="var(--primary-600)" />
-                    Created by: {sheet.createdByName || '—'}
-                  </span>
-                  {(sheet.invoiceStartedAt || sheet.createdAt) && (
-                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.25rem', fontFamily: 'var(--font-mono)', fontSize: '0.7rem' }}>
-                      <Clock size={11} color="var(--primary-600)" />
-                      {formatInvoiceTimestamp(sheet.invoiceStartedAt || sheet.createdAt)}
-                    </span>
-                  )}
-                </div>
-              )}
 
               {/* Totals & Price Summary */}
               <div style={{
