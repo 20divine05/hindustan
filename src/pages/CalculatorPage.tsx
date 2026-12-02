@@ -184,8 +184,8 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
 }) => {
   const { user } = useAuth();
 
-  // Linear Workflow State (with 'created_by' section immediately after Customer Type)
-  const [currentStep, setCurrentStep] = useState<CalcWorkflowStep>(1);
+  // Linear Workflow State (opening an existing saved sheet lands directly in Calculator Step 6)
+  const [currentStep, setCurrentStep] = useState<CalcWorkflowStep>(() => (sheetToEdit ? 6 : 1));
 
   // Sheet Metadata State
   const [sheetId, setSheetId] = useState<string>(sheetToEdit?.id || generateId());
@@ -428,6 +428,8 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
       setRoundLogInputUnit(sheetToEdit.roundLogInputUnit || 'girth_in_length_ft');
       setRoundLogItems(sheetToEdit.roundLogItems || []);
       setRoundLogSlabRates(sheetToEdit.roundLogSlabRates || {});
+      setRoundLogStage('entry');
+      setCurrentStep(6);
       setSaveStatus('saved');
     }
   }, [sheetToEdit]);

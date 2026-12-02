@@ -46,6 +46,9 @@ const MainApp: React.FC<{ onNavigateToAdmin?: () => void }> = ({ onNavigateToAdm
   const handleOpenSheet = (sheet: MeasurementSheet) => {
     setActiveSheet(sheet);
     setCurrentView('calculator');
+    if (typeof window !== 'undefined') {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
   };
 
   const handleNewSheet = () => {
