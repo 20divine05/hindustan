@@ -220,6 +220,41 @@ export function dataUrlToFile(dataUrl: string, filenameBase: string): File | nul
   }
 }
 
+/** Copies any image dataUrl onto the clipboard as PNG (used for pasting QR images in WhatsApp Web). */
+export async function copyImageDataUrlToClipboard(dataUrl: string): Promise<boolean> {
+  if (
+    !dataUrl ||
+    typeof navigator === 'undefined' ||
+    typeof document === 'undefined' ||
+    !navigator.clipboard?.write ||
+    typeof ClipboardItem === 'undefined'
+  ) {
+    return false;
+  }
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error('load error'));
+      el.src = dataUrl;
+    });
+    const canvas = document.createElement('canvas');
+    canvas.width = img.naturalWidth || 320;
+    canvas.height = img.naturalHeight || 320;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return false;
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(img, 0, 0);
+    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
+    if (!blob) return false;
+    await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function resolveFaviconMimeType(href: string): string {
   if (href.startsWith('data:image/jpeg') || href.startsWith('data:image/jpg')) return 'image/jpeg';
   if (href.startsWith('data:image/webp')) return 'image/webp';

@@ -31,6 +31,7 @@ import { ProformaInvoiceModal } from '../components/ProformaInvoiceModal';
 import { exportSheetToPdf, shareInvoicePdfFile } from '../utils/exportPdf';
 import { PAYMENT_QR_BASE64 } from '../utils/paymentQrBase64';
 import {
+  copyImageDataUrlToClipboard,
   dataUrlToFile,
   generateUpiQrDataUrl,
   processBrandImageUpload,
@@ -260,6 +261,17 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
     }
   };
 
+  const buildUpiOnlyMessage = (upi: string, amountStr: string): string => {
+    const parsedAmt = parseFloat(amountStr);
+    const hasCustomAmt = !isNaN(parsedAmt) && parsedAmt > 0;
+    return [
+      hasCustomAmt ? `Amount: ₹${formatIndianCurrency(parsedAmt)}` : '',
+      upi ? `UPI ID: ${upi}` : ''
+    ]
+      .filter(Boolean)
+      .join('\n');
+  };
+
   const handleSendWhatsAppPayment = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!paymentPrompt) return;
@@ -277,27 +289,26 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
     setPaymentPrompt({ ...paymentPrompt, sending: true, error: undefined });
     try {
       const savedSheet = await persistPaymentScannerSnapshot(paymentPrompt);
-      const biz = resolveBusinessSettings(businessSettings);
-      const parsedAmt = parseFloat(paymentPrompt.amount);
-      const hasCustomAmt = !isNaN(parsedAmt) && parsedAmt > 0;
-      const origin = typeof window !== 'undefined' ? window.location.origin : '';
-      const amtQuery = hasCustomAmt ? `&amt=${encodeURIComponent(String(parsedAmt))}` : '&amt=open';
-      const payLink = `${origin}/?invoice=${encodeURIComponent(savedSheet.id)}&pay=1${amtQuery}`;
-      const orderRef = savedSheet.referenceNumber || savedSheet.id.slice(0, 8);
-      const customerLabel = (savedSheet.customerName || savedSheet.consigneeName || 'Valued Customer').trim();
-      const amountLine = hasCustomAmt
-        ? `*Amount to Pay:* ₹${formatIndianCurrency(parsedAmt)}\n`
-        : (paymentPrompt.billTotal > 0 ? `*Order Total:* ₹${formatIndianCurrency(paymentPrompt.billTotal)}\n` : '');
+      const message = buildUpiOnlyMessage(upi, paymentPrompt.amount);
+      const copiedQr = await copyImageDataUrlToClipboard(paymentPrompt.scannerDataUrl);
+      const customerLabel = (savedSheet.customerName || savedSheet.consigneeName || 'customer').trim();
+      const qrFile = dataUrlToFile(paymentPrompt.scannerDataUrl, `${customerLabel}_qr`);
 
-      const message =
-        `*${biz.companyName}*\n` +
-        `Order Confirmed for *${customerLabel}* (${orderRef})\n` +
-        amountLine +
-        `\n*Pay via PhonePe / GPay / UPI:*\n` +
-        `UPI ID: ${upi}\n` +
-        `Bank: ${biz.bankName} | A/c: ${biz.bankAccountNo} | IFSC: ${biz.bankBranchIfsc}\n\n` +
-        `*Open Payment Scanner QR & Invoice PDF:*\n${payLink}\n\n` +
-        `Thank you for your business!`;
+      if (!copiedQr && typeof document !== 'undefined') {
+        const a = document.createElement('a');
+        a.href = paymentPrompt.scannerDataUrl;
+        a.download = qrFile?.name || 'payment-qr.jpg';
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+      }
+
+      setShareNotice(
+        copiedQr
+          ? 'QR image copied — paste (Ctrl+V) in WhatsApp along with your UPI ID.'
+          : 'QR image downloaded — attach it in WhatsApp along with your UPI ID.'
+      );
+      setTimeout(() => setShareNotice(null), 6000);
 
       const waUrl = `https://wa.me/${digits}?text=${encodeURIComponent(message)}`;
       setPaymentPrompt(null);
@@ -324,17 +335,17 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
     try {
       const savedSheet = await persistPaymentScannerSnapshot(paymentPrompt);
       const biz = resolveBusinessSettings(businessSettings);
-      const parsedAmt = parseFloat(paymentPrompt.amount);
-      const amtText = !isNaN(parsedAmt) && parsedAmt > 0 ? ` | Amount: ₹${formatIndianCurrency(parsedAmt)}` : '';
+      const upi = paymentPrompt.upiId.trim() || biz.upiId || '';
       const customerLabel = (savedSheet.customerName || savedSheet.consigneeName || 'Customer').trim();
       const qrFile = dataUrlToFile(paymentPrompt.scannerDataUrl, `${customerLabel}_payment_scanner`);
+      const shareText = buildUpiOnlyMessage(upi, paymentPrompt.amount);
 
       if (qrFile && typeof navigator !== 'undefined' && typeof navigator.canShare === 'function' && navigator.canShare({ files: [qrFile] })) {
         try {
           await navigator.share({
             files: [qrFile],
-            title: `${biz.companyName} - Payment Scanner`,
-            text: `Order Confirmed for ${customerLabel}${amtText}\nUPI ID: ${paymentPrompt.upiId.trim() || biz.upiId}`
+            title: `${biz.companyName} - Payment QR`,
+            text: shareText
           });
           setPaymentPrompt(null);
           return;
@@ -346,7 +357,8 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
         }
       }
 
-      // Desktop / non-file-share fallback: download scanner image cleanly
+      // Desktop / non-file-share fallback: copy QR to clipboard + download image cleanly
+      const copiedQr = await copyImageDataUrlToClipboard(paymentPrompt.scannerDataUrl);
       if (typeof document !== 'undefined') {
         const a = document.createElement('a');
         a.href = paymentPrompt.scannerDataUrl;
@@ -355,8 +367,12 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
         a.click();
         document.body.removeChild(a);
       }
-      setShareNotice('Payment Scanner image downloaded — attach and send it to the customer.');
-      setTimeout(() => setShareNotice(null), 5000);
+      setShareNotice(
+        copiedQr
+          ? `QR copied & downloaded (${shareText.replace('\n', ' • ')}) — paste or attach in WhatsApp.`
+          : `QR downloaded (${shareText.replace('\n', ' • ')}) — attach it to send.`
+      );
+      setTimeout(() => setShareNotice(null), 6000);
       setPaymentPrompt(null);
     } catch (err: any) {
       setPaymentPrompt((prev) =>
@@ -1344,7 +1360,7 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
                     onClick={handleShareScannerImage}
                     style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem', color: '#2563eb', fontWeight: 700 }}
                   >
-                    <Share2 size={14} /> Share Scanner Image
+                    <Share2 size={14} /> Share QR + UPI
                   </button>
                   <button
                     type="submit"
@@ -1353,7 +1369,7 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
                     style={{ backgroundColor: '#16a34a', borderColor: '#15803d', display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}
                   >
                     <MessageCircle size={15} />
-                    <span>{paymentPrompt.sending ? 'Opening...' : 'Send on WhatsApp'}</span>
+                    <span>{paymentPrompt.sending ? 'Opening...' : 'Send UPI on WhatsApp'}</span>
                   </button>
                 </div>
               </form>
