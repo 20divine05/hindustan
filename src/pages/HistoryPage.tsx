@@ -82,6 +82,31 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
   const [paymentPrompt, setPaymentPrompt] = useState<PaymentConfirmPromptState | null>(null);
   const scannerFileInputRef = useRef<HTMLInputElement | null>(null);
 
+  const uniformCardBtnStyle: React.CSSProperties = {
+    width: '100%',
+    height: '36px',
+    padding: '0 0.45rem',
+    fontSize: '0.76rem',
+    fontWeight: 700,
+    borderRadius: '8px',
+    display: 'inline-flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: '0.28rem',
+    whiteSpace: 'nowrap',
+    boxSizing: 'border-box'
+  };
+
+  const uniformTableIconBtnStyle: React.CSSProperties = {
+    width: '32px',
+    height: '32px',
+    padding: 0,
+    display: 'inline-flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: '6px'
+  };
+
   const handleSharePdf = async (sheet: MeasurementSheet) => {
     setSharingId(sheet.id);
     setShareNotice(null);
@@ -803,7 +828,7 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
                         <button
                           type="button"
                           className="btn btn-secondary btn-sm"
-                          style={{ padding: '4px 8px', fontSize: '0.8rem' }}
+                          style={{ height: '32px', padding: '0 0.6rem', fontSize: '0.78rem', display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}
                           title="Open & Edit"
                           onClick={async () => {
                             const full = await loadFullSheet(sheet);
@@ -815,10 +840,10 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
 
                         <button
                           type="button"
-                          className="btn btn-ghost btn-sm"
+                          className="btn btn-secondary btn-sm"
                           title="Share PDF directly"
                           disabled={sharingId === sheet.id}
-                          style={{ padding: '5px', color: '#2563eb', opacity: sharingId === sheet.id ? 0.55 : 1 }}
+                          style={{ ...uniformTableIconBtnStyle, color: '#2563eb', opacity: sharingId === sheet.id ? 0.55 : 1 }}
                           onClick={() => handleSharePdf(sheet)}
                         >
                           <Share2 size={14} />
@@ -826,9 +851,9 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
 
                         <button
                           type="button"
-                          className="btn btn-ghost btn-sm"
+                          className="btn btn-secondary btn-sm"
                           title="Export PDF report"
-                          style={{ padding: '5px' }}
+                          style={uniformTableIconBtnStyle}
                           onClick={async () => {
                             const full = await loadFullSheet(sheet);
                             if (full) exportSheetToPdf(full, businessSettings);
@@ -839,9 +864,9 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
 
                         <button
                           type="button"
-                          className="btn btn-ghost btn-sm"
+                          className="btn btn-secondary btn-sm"
                           title="View & Print Proforma Invoice (Tally Format)"
-                          style={{ padding: '5px', color: '#10b981' }}
+                          style={{ ...uniformTableIconBtnStyle, color: '#10b981' }}
                           onClick={async () => {
                             const full = await loadFullSheet(sheet);
                             if (full) setProformaSheet(full);
@@ -855,7 +880,8 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
                           className="btn btn-sm"
                           title={sheet.isConfirmed ? "Confirmed (Buyer ready to buy) - Click to unmark" : "Mark as Confirmed (Buyer ready to buy)"}
                           style={{
-                            padding: '5px 10px',
+                            height: '32px',
+                            padding: '0 0.65rem',
                             fontSize: '0.78rem',
                             fontWeight: 800,
                             borderRadius: '6px',
@@ -877,7 +903,7 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
                           type="button"
                           className="btn btn-ghost btn-sm"
                           title="Delete sheet"
-                          style={{ padding: '5px', color: 'var(--danger-400)' }}
+                          style={{ width: '28px', height: '28px', padding: 0, color: 'var(--danger-400)' }}
                           onClick={() => setSheetToDelete(sheet)}
                         >
                           <Trash2 size={14} />
@@ -1007,85 +1033,71 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
                 </div>
               </div>
 
-              {/* Actions Rows */}
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem', paddingTop: '0.2rem' }}>
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.35rem' }}>
-                  <button
-                    type="button"
-                    className="btn btn-primary btn-sm"
-                    style={{ padding: '0.4rem 0.75rem', fontSize: '0.82rem', fontWeight: 800, flex: 1, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '0.35rem' }}
-                    onClick={async () => {
-                      const full = await loadFullSheet(sheet);
-                      if (full) onOpenSheet(full);
-                    }}
-                  >
-                    <ExternalLink size={14} /> Open
-                  </button>
+              {/* Actions Grid (All primary buttons uniform size; Delete stays compact) */}
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
+                  gap: '0.4rem',
+                  paddingTop: '0.2rem',
+                  alignItems: 'center'
+                }}
+              >
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  style={uniformCardBtnStyle}
+                  onClick={async () => {
+                    const full = await loadFullSheet(sheet);
+                    if (full) onOpenSheet(full);
+                  }}
+                >
+                  <ExternalLink size={13} /> Open
+                </button>
 
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.25rem' }}>
-                    <button
-                      type="button"
-                      className="btn btn-secondary btn-sm"
-                      title="Share PDF directly"
-                      disabled={sharingId === sheet.id}
-                      style={{ padding: '0.4rem 0.55rem', color: '#2563eb', opacity: sharingId === sheet.id ? 0.55 : 1 }}
-                      onClick={() => handleSharePdf(sheet)}
-                    >
-                      <Share2 size={14} />
-                    </button>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  title="Share PDF directly"
+                  disabled={sharingId === sheet.id}
+                  style={{ ...uniformCardBtnStyle, color: '#2563eb', opacity: sharingId === sheet.id ? 0.55 : 1 }}
+                  onClick={() => handleSharePdf(sheet)}
+                >
+                  <Share2 size={13} /> Share
+                </button>
 
-                    <button
-                      type="button"
-                      className="btn btn-secondary btn-sm"
-                      title="Export PDF"
-                      style={{ padding: '0.4rem 0.55rem' }}
-                      onClick={async () => {
-                        const full = await loadFullSheet(sheet);
-                        if (full) exportSheetToPdf(full, businessSettings);
-                      }}
-                    >
-                      <FileDown size={14} />
-                    </button>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  title="Export PDF"
+                  style={uniformCardBtnStyle}
+                  onClick={async () => {
+                    const full = await loadFullSheet(sheet);
+                    if (full) exportSheetToPdf(full, businessSettings);
+                  }}
+                >
+                  <FileDown size={13} /> PDF
+                </button>
 
-                    <button
-                      type="button"
-                      className="btn btn-secondary btn-sm"
-                      title="Proforma Invoice"
-                      style={{ padding: '0.4rem 0.55rem', color: '#059669' }}
-                      onClick={async () => {
-                        const full = await loadFullSheet(sheet);
-                        if (full) setProformaSheet(full);
-                      }}
-                    >
-                      <FileText size={14} />
-                    </button>
-
-                    <button
-                      type="button"
-                      className="btn btn-ghost btn-sm"
-                      title="Delete"
-                      style={{ padding: '0.4rem 0.55rem', color: 'var(--danger-500, #dc2626)' }}
-                      onClick={() => setSheetToDelete(sheet)}
-                    >
-                      <Trash2 size={14} />
-                    </button>
-                  </div>
-                </div>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  title="Proforma Invoice"
+                  style={{ ...uniformCardBtnStyle, color: '#059669' }}
+                  onClick={async () => {
+                    const full = await loadFullSheet(sheet);
+                    if (full) setProformaSheet(full);
+                  }}
+                >
+                  <FileText size={13} /> Invoice
+                </button>
 
                 <button
                   type="button"
                   className="btn btn-sm"
                   title={sheet.isConfirmed ? "Confirmed (Buyer ready to buy) - Click to unmark" : "Mark as Confirmed (Buyer ready to buy)"}
                   style={{
-                    width: '100%',
-                    padding: '0.5rem 0.85rem',
-                    fontSize: '0.86rem',
-                    fontWeight: 800,
-                    borderRadius: '8px',
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    gap: '0.45rem',
+                    ...uniformCardBtnStyle,
                     color: sheet.isConfirmed ? '#ffffff' : '#1e293b',
                     backgroundColor: sheet.isConfirmed ? '#16a34a' : '#f1f5f9',
                     border: sheet.isConfirmed ? '1.5px solid #15803d' : '1.5px solid #cbd5e1',
@@ -1093,8 +1105,24 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
                   }}
                   onClick={() => handleToggleConfirmed(sheet.id, sheet.isConfirmed)}
                 >
-                  {sheet.isConfirmed ? <CheckSquare size={16} /> : <Square size={16} />}
-                  {sheet.isConfirmed ? 'Confirmed' : 'Mark as Confirmed'}
+                  {sheet.isConfirmed ? <CheckSquare size={13} /> : <Square size={13} />}
+                  <span>{sheet.isConfirmed ? 'Confirmed' : 'Confirm'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  title="Delete"
+                  style={{
+                    width: '36px',
+                    height: '36px',
+                    padding: 0,
+                    justifySelf: 'end',
+                    color: 'var(--danger-500, #dc2626)'
+                  }}
+                  onClick={() => setSheetToDelete(sheet)}
+                >
+                  <Trash2 size={15} />
                 </button>
               </div>
             </div>
