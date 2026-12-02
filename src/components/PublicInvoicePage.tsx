@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useMemo, useRef } from 'react';
-import { FileDown, Printer, FileText, AlertCircle, Smartphone, Copy, Check, X, Download } from 'lucide-react';
+import { FileDown, Printer, FileText, AlertCircle, Copy, Check, Download } from 'lucide-react';
 import { dbService } from '../services/db';
 import { getProformaInvoicePdfBlob, printProformaInvoicePdf, type ProformaInvoiceExportData } from '../utils/exportPdf';
 import { formatIndianCurrency } from '../utils/indianNumberWords';
@@ -34,7 +34,7 @@ export const PublicInvoicePage: React.FC<PublicInvoicePageProps> = ({
   const [showFallback, setShowFallback] = useState(false);
   const [paymentQrUrl, setPaymentQrUrl] = useState<string>('');
   const [copiedUpi, setCopiedUpi] = useState(false);
-  const [showUpiAppChooser, setShowUpiAppChooser] = useState(false);
+  const [copiedBankAcc, setCopiedBankAcc] = useState(false);
   const didRedirectRef = useRef(false);
 
   useEffect(() => {
@@ -248,14 +248,14 @@ export const PublicInvoicePage: React.FC<PublicInvoicePageProps> = ({
     };
   }, [sheet, payUpiId, payCompanyName, payableAmount, isOpenAmount]);
 
-  const copyUpiToClipboard = async () => {
-    if (!payUpiId) return false;
+  const copyTextToClipboard = async (text: string) => {
+    if (!text) return false;
     try {
       if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
-        await navigator.clipboard.writeText(payUpiId);
+        await navigator.clipboard.writeText(text);
       } else {
         const ta = document.createElement('textarea');
-        ta.value = payUpiId;
+        ta.value = text;
         ta.setAttribute('readonly', '');
         ta.style.position = 'fixed';
         ta.style.opacity = '0';
@@ -264,8 +264,6 @@ export const PublicInvoicePage: React.FC<PublicInvoicePageProps> = ({
         document.execCommand('copy');
         document.body.removeChild(ta);
       }
-      setCopiedUpi(true);
-      setTimeout(() => setCopiedUpi(false), 3000);
       return true;
     } catch {
       return false;
@@ -273,12 +271,17 @@ export const PublicInvoicePage: React.FC<PublicInvoicePageProps> = ({
   };
 
   const handleCopyUpi = async () => {
-    await copyUpiToClipboard();
+    if (await copyTextToClipboard(payUpiId)) {
+      setCopiedUpi(true);
+      setTimeout(() => setCopiedUpi(false), 3500);
+    }
   };
 
-  const handleOpenAppChooser = async () => {
-    await copyUpiToClipboard();
-    setShowUpiAppChooser(true);
+  const handleCopyBankAcc = async () => {
+    if (payBankAccountNo && await copyTextToClipboard(payBankAccountNo)) {
+      setCopiedBankAcc(true);
+      setTimeout(() => setCopiedBankAcc(false), 3000);
+    }
   };
 
   const handleDownloadQr = () => {
@@ -291,8 +294,6 @@ export const PublicInvoicePage: React.FC<PublicInvoicePageProps> = ({
     a.click();
     document.body.removeChild(a);
   };
-
-  const isIOS = typeof navigator !== 'undefined' && /iPhone|iPad|iPod/i.test(navigator.userAgent || '');
 
   const triggerPdfBlobDownload = (url: string, filename: string) => {
     const a = document.createElement('a');
@@ -456,15 +457,15 @@ export const PublicInvoicePage: React.FC<PublicInvoicePageProps> = ({
 
             <button
               type="button"
-              onClick={handleOpenAppChooser}
+              onClick={handleCopyUpi}
               style={{
                 width: '100%',
-                backgroundColor: '#16a34a',
+                backgroundColor: copiedUpi ? '#15803d' : '#16a34a',
                 color: '#ffffff',
                 border: 'none',
                 borderRadius: '10px',
                 padding: '0.8rem 1rem',
-                fontSize: '0.92rem',
+                fontSize: '0.9rem',
                 fontWeight: 800,
                 cursor: 'pointer',
                 display: 'inline-flex',
@@ -472,16 +473,21 @@ export const PublicInvoicePage: React.FC<PublicInvoicePageProps> = ({
                 justifyContent: 'center',
                 gap: '0.45rem',
                 boxSizing: 'border-box',
-                marginBottom: '0.65rem'
+                marginBottom: '0.45rem'
               }}
             >
-              <Smartphone size={18} />
+              {copiedUpi ? <Check size={18} /> : <Copy size={18} />}
               <span>
-                {!isOpenAmount && payableAmount > 0
-                  ? `Pay ₹${formatIndianCurrency(payableAmount)} (Choose PhonePe / GPay)`
-                  : 'Pay via PhonePe / GPay / Paytm'}
+                {copiedUpi
+                  ? `UPI ID Copied! Paste in PhonePe / GPay`
+                  : `Copy UPI ID to Pay (${payUpiId})`}
               </span>
             </button>
+
+            <div style={{ fontSize: '0.74rem', color: '#166534', fontWeight: 600, marginBottom: '0.65rem', lineHeight: 1.35 }}>
+              Open PhonePe / Google Pay / Paytm &rarr; <strong>To UPI ID / Bank</strong> &rarr; Paste &amp; pay{' '}
+              {!isOpenAmount && payableAmount > 0 ? `₹${formatIndianCurrency(payableAmount)}` : 'agreed amount'}
+            </div>
 
             {(paymentQrUrl || biz.upiQrDataUrl) && (
               <div style={{ margin: '0.35rem auto 0.6rem', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.4rem' }}>
@@ -542,8 +548,30 @@ export const PublicInvoicePage: React.FC<PublicInvoicePageProps> = ({
             </div>
 
             {payBankAccountNo && (
-              <div style={{ marginTop: '0.65rem', paddingTop: '0.55rem', borderTop: '1px dashed #bbf7d0', fontSize: '0.75rem', color: '#334155', lineHeight: 1.45 }}>
-                <strong>{payBankName}</strong> &bull; A/c: <strong>{payBankAccountNo}</strong> &bull; {payBankIfsc}
+              <div style={{ marginTop: '0.65rem', paddingTop: '0.55rem', borderTop: '1px dashed #bbf7d0', fontSize: '0.75rem', color: '#334155', lineHeight: 1.5, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.3rem' }}>
+                <div>
+                  <strong>{payBankName}</strong> &bull; A/c: <strong>{payBankAccountNo}</strong> &bull; {payBankIfsc}
+                </div>
+                <button
+                  type="button"
+                  onClick={handleCopyBankAcc}
+                  style={{
+                    backgroundColor: copiedBankAcc ? '#15803d' : '#ffffff',
+                    color: copiedBankAcc ? '#ffffff' : '#334155',
+                    border: '1px solid #cbd5e1',
+                    borderRadius: '6px',
+                    padding: '2px 8px',
+                    fontSize: '0.72rem',
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '0.25rem'
+                  }}
+                >
+                  {copiedBankAcc ? <Check size={11} /> : <Copy size={11} />}
+                  <span>{copiedBankAcc ? 'A/c Copied' : 'Copy A/c No.'}</span>
+                </button>
               </div>
             )}
           </div>
@@ -597,153 +625,6 @@ export const PublicInvoicePage: React.FC<PublicInvoicePageProps> = ({
           </button>
         </div>
       </div>
-
-      {/* Choose Payment App Modal (Auto-Copies UPI ID and opens app home without risk-policy decline) */}
-      {showUpiAppChooser && (
-        <div
-          style={{
-            position: 'fixed',
-            inset: 0,
-            backgroundColor: 'rgba(15, 23, 42, 0.72)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            padding: '1rem',
-            zIndex: 500
-          }}
-          onClick={() => setShowUpiAppChooser(false)}
-        >
-          <div
-            style={{
-              maxWidth: '380px',
-              width: '100%',
-              backgroundColor: '#ffffff',
-              borderRadius: '16px',
-              padding: '1.25rem',
-              boxShadow: '0 24px 48px rgba(0,0,0,0.35)',
-              textAlign: 'left'
-            }}
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem' }}>
-              <h3 style={{ margin: 0, fontSize: '1.05rem', fontWeight: 800, color: '#0f172a' }}>
-                Choose App to Pay
-              </h3>
-              <button
-                type="button"
-                onClick={() => setShowUpiAppChooser(false)}
-                style={{ border: 'none', background: 'transparent', cursor: 'pointer', color: '#64748b', padding: '4px' }}
-                aria-label="Close"
-              >
-                <X size={18} />
-              </button>
-            </div>
-
-            <div
-              style={{
-                backgroundColor: '#f0fdf4',
-                border: '1px solid #86efac',
-                borderRadius: '10px',
-                padding: '0.65rem 0.8rem',
-                marginBottom: '0.85rem',
-                fontSize: '0.8rem',
-                color: '#166534'
-              }}
-            >
-              <div style={{ fontWeight: 800, marginBottom: '0.25rem', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.4rem' }}>
-                <span>{copiedUpi ? '✓ UPI ID Copied!' : 'Copy & Paste This UPI ID:'}</span>
-                <button
-                  type="button"
-                  onClick={handleCopyUpi}
-                  style={{
-                    backgroundColor: '#ffffff',
-                    color: '#15803d',
-                    border: '1px solid #86efac',
-                    borderRadius: '5px',
-                    padding: '2px 7px',
-                    fontSize: '0.72rem',
-                    fontWeight: 700,
-                    cursor: 'pointer'
-                  }}
-                >
-                  {copiedUpi ? 'Copied' : 'Copy'}
-                </button>
-              </div>
-              <div style={{ fontFamily: 'monospace', fontSize: '0.88rem', fontWeight: 800, color: '#0f172a', wordBreak: 'break-all' }}>
-                {payUpiId}
-              </div>
-              {!isOpenAmount && payableAmount > 0 && (
-                <div style={{ marginTop: '0.25rem', fontWeight: 700 }}>
-                  Amount to pay: ₹{formatIndianCurrency(payableAmount)}
-                </div>
-              )}
-            </div>
-
-            <p style={{ margin: '0 0 0.7rem', fontSize: '0.8rem', color: '#475569', lineHeight: 1.4 }}>
-              Tap an app below, select <strong>To UPI ID / Bank</strong>, and <strong>Paste</strong> the copied UPI ID:
-            </p>
-
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.55rem' }}>
-              <a
-                href="phonepe://"
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  padding: '0.75rem 0.9rem',
-                  borderRadius: '10px',
-                  backgroundColor: '#5f259f',
-                  color: '#ffffff',
-                  fontWeight: 800,
-                  fontSize: '0.92rem',
-                  textDecoration: 'none'
-                }}
-              >
-                <span>Open PhonePe</span>
-                <span>→</span>
-              </a>
-
-              <a
-                href={isIOS ? 'gpay://' : 'tez://'}
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  padding: '0.75rem 0.9rem',
-                  borderRadius: '10px',
-                  backgroundColor: '#1a73e8',
-                  color: '#ffffff',
-                  fontWeight: 800,
-                  fontSize: '0.92rem',
-                  textDecoration: 'none'
-                }}
-              >
-                <span>Open Google Pay (GPay)</span>
-                <span>→</span>
-              </a>
-
-              <a
-                href="paytmmp://"
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  padding: '0.75rem 0.9rem',
-                  borderRadius: '10px',
-                  backgroundColor: '#002970',
-                  color: '#ffffff',
-                  fontWeight: 800,
-                  fontSize: '0.92rem',
-                  textDecoration: 'none'
-                }}
-              >
-                <span>Open Paytm</span>
-                <span>→</span>
-              </a>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 };
