@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   Search,
   Calendar,
@@ -14,29 +14,57 @@ import {
   FileText,
   CheckSquare,
   Square,
-  Share2
+  Share2,
+  Upload,
+  RotateCcw,
+  QrCode,
+  MessageCircle,
+  X
 } from 'lucide-react';
 import type { MeasurementSheet, BusinessSettings } from '../types';
 import { dbService } from '../services/db';
-import { formatCompact, formatValue, formatInvoiceTimestamp } from '../utils/calculator';
+import { formatCompact, formatValue, formatInvoiceTimestamp, extractWhatsAppDigits } from '../utils/calculator';
 import { formatIndianCurrency } from '../utils/indianNumberWords';
 import { useAuth } from '../contexts/AuthContext';
 import { ConfirmModal } from '../components/ConfirmModal';
 import { ProformaInvoiceModal } from '../components/ProformaInvoiceModal';
 import { exportSheetToPdf, shareInvoicePdfFile } from '../utils/exportPdf';
+import { PAYMENT_QR_BASE64 } from '../utils/paymentQrBase64';
+import {
+  dataUrlToFile,
+  generateUpiQrDataUrl,
+  processBrandImageUpload,
+  resolveBusinessSettings
+} from '../utils/businessSettings';
 
 interface HistoryPageProps {
   onOpenSheet: (sheet: MeasurementSheet) => void;
   onNewSheet: () => void;
   onSheetUpdated?: (sheet: MeasurementSheet) => void;
   businessSettings?: BusinessSettings;
+  onUpdateSettings?: (settings: BusinessSettings) => void;
+}
+
+interface PaymentConfirmPromptState {
+  sheet: MeasurementSheet;
+  phone: string;
+  amount: string;
+  billTotal: number;
+  upiId: string;
+  scannerDataUrl: string;
+  defaultScannerUrl: string;
+  saveAsDefault: boolean;
+  sending: boolean;
+  generatingQr: boolean;
+  error?: string;
 }
 
 export const HistoryPage: React.FC<HistoryPageProps> = ({
   onOpenSheet,
   onNewSheet,
   onSheetUpdated,
-  businessSettings
+  businessSettings,
+  onUpdateSettings
 }) => {
   const { user } = useAuth();
   const [sheets, setSheets] = useState<MeasurementSheet[]>([]);
@@ -50,6 +78,8 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
   const [proformaSheet, setProformaSheet] = useState<MeasurementSheet | null>(null);
   const [sharingId, setSharingId] = useState<string | null>(null);
   const [shareNotice, setShareNotice] = useState<string | null>(null);
+  const [paymentPrompt, setPaymentPrompt] = useState<PaymentConfirmPromptState | null>(null);
+  const scannerFileInputRef = useRef<HTMLInputElement | null>(null);
 
   const handleSharePdf = async (sheet: MeasurementSheet) => {
     setSharingId(sheet.id);
@@ -127,6 +157,212 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
       prev.map((s) => (s.id === res.sheet.id ? res.sheet : s))
     );
     onSheetUpdated?.(res.sheet);
+
+    if (newStatus) {
+      const biz = resolveBusinessSettings(businessSettings);
+      const defaultScannerUrl = biz.upiQrDataUrl || PAYMENT_QR_BASE64;
+      const grandTotal = res.sheet.finalGrandTotal ?? res.sheet.proformaExportData?.finalGrandTotal ?? 0;
+      const advance = res.sheet.advanceAmount ?? res.sheet.proformaExportData?.advanceAmount ?? 0;
+      const billBalance = Math.max(0, Math.round((grandTotal - advance) * 100) / 100);
+      setPaymentPrompt({
+        sheet: res.sheet,
+        phone: (res.sheet.customerPhone || res.sheet.consigneePhone || '').trim(),
+        amount: billBalance > 0 ? String(billBalance) : '',
+        billTotal: billBalance,
+        upiId: (res.sheet.proformaExportData?.upiId as string) || biz.upiId || '',
+        scannerDataUrl: (res.sheet.proformaExportData?.upiQrDataUrl as string) || defaultScannerUrl,
+        defaultScannerUrl,
+        saveAsDefault: false,
+        sending: false,
+        generatingQr: false
+      });
+    }
+  };
+
+  const persistPaymentScannerSnapshot = async (promptState: PaymentConfirmPromptState): Promise<MeasurementSheet> => {
+    const biz = resolveBusinessSettings(businessSettings);
+    const uid = user?.id || 'guest';
+    const trimmedPhone = promptState.phone.trim();
+    const trimmedUpi = promptState.upiId.trim();
+    const customQrToPersist =
+      promptState.scannerDataUrl && promptState.scannerDataUrl !== PAYMENT_QR_BASE64
+        ? promptState.scannerDataUrl
+        : undefined;
+
+    if (promptState.saveAsDefault && onUpdateSettings) {
+      onUpdateSettings({
+        ...biz,
+        upiId: trimmedUpi || biz.upiId,
+        upiQrDataUrl: customQrToPersist || ''
+      });
+    }
+
+    const updatedSheet: MeasurementSheet = {
+      ...promptState.sheet,
+      customerPhone: trimmedPhone || promptState.sheet.customerPhone,
+      isConfirmed: true,
+      proformaExportData: {
+        ...(promptState.sheet.proformaExportData || {}),
+        buyerPhone: trimmedPhone || promptState.sheet.proformaExportData?.buyerPhone || '',
+        upiId: trimmedUpi || biz.upiId,
+        upiQrDataUrl: customQrToPersist,
+        sellerCompanyName: biz.companyName,
+        bankHolder: promptState.sheet.proformaExportData?.bankHolder || biz.bankAccountHolder,
+        bankName: promptState.sheet.proformaExportData?.bankName || biz.bankName,
+        bankAccountNo: promptState.sheet.proformaExportData?.bankAccountNo || biz.bankAccountNo,
+        bankIfsc: promptState.sheet.proformaExportData?.bankIfsc || biz.bankBranchIfsc
+      }
+    };
+
+    const res = await dbService.saveSheet(updatedSheet, uid);
+    setSheets((prev) => prev.map((s) => (s.id === res.sheet.id ? res.sheet : s)));
+    onSheetUpdated?.(res.sheet);
+    return res.sheet;
+  };
+
+  const handleScannerImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file || !paymentPrompt) return;
+    try {
+      const dataUrl = await processBrandImageUpload(file, {
+        maxDim: 420,
+        squareFit: true,
+        preserveTransparency: false
+      });
+      setPaymentPrompt((prev) => (prev ? { ...prev, scannerDataUrl: dataUrl, error: undefined } : prev));
+    } catch (err: any) {
+      setPaymentPrompt((prev) =>
+        prev ? { ...prev, error: err?.message || 'Failed to read scanner image.' } : prev
+      );
+    } finally {
+      if (scannerFileInputRef.current) scannerFileInputRef.current.value = '';
+    }
+  };
+
+  const handleGenerateConfirmQr = async () => {
+    if (!paymentPrompt) return;
+    const upi = paymentPrompt.upiId.trim();
+    if (!upi) {
+      setPaymentPrompt({ ...paymentPrompt, error: 'Please enter your UPI ID first to generate QR.' });
+      return;
+    }
+    const biz = resolveBusinessSettings(businessSettings);
+    const parsedAmt = parseFloat(paymentPrompt.amount);
+    const amt = !isNaN(parsedAmt) && parsedAmt > 0 ? parsedAmt : undefined;
+    setPaymentPrompt({ ...paymentPrompt, generatingQr: true, error: undefined });
+    try {
+      const qr = await generateUpiQrDataUrl(upi, biz.companyName, amt);
+      setPaymentPrompt((prev) => (prev ? { ...prev, scannerDataUrl: qr, generatingQr: false } : prev));
+    } catch (err: any) {
+      setPaymentPrompt((prev) =>
+        prev ? { ...prev, generatingQr: false, error: err?.message || 'Could not generate UPI QR.' } : prev
+      );
+    }
+  };
+
+  const handleSendWhatsAppPayment = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!paymentPrompt) return;
+    const digits = extractWhatsAppDigits(paymentPrompt.phone);
+    if (!digits) {
+      setPaymentPrompt({ ...paymentPrompt, error: 'Please enter a valid 10-digit mobile number.' });
+      return;
+    }
+    const upi = paymentPrompt.upiId.trim();
+    if (!upi) {
+      setPaymentPrompt({ ...paymentPrompt, error: 'Please enter your UPI ID (PhonePe / GPay).' });
+      return;
+    }
+
+    setPaymentPrompt({ ...paymentPrompt, sending: true, error: undefined });
+    try {
+      const savedSheet = await persistPaymentScannerSnapshot(paymentPrompt);
+      const biz = resolveBusinessSettings(businessSettings);
+      const parsedAmt = parseFloat(paymentPrompt.amount);
+      const hasCustomAmt = !isNaN(parsedAmt) && parsedAmt > 0;
+      const origin = typeof window !== 'undefined' ? window.location.origin : '';
+      const amtQuery = hasCustomAmt ? `&amt=${encodeURIComponent(String(parsedAmt))}` : '&amt=open';
+      const payLink = `${origin}/?invoice=${encodeURIComponent(savedSheet.id)}&pay=1${amtQuery}`;
+      const orderRef = savedSheet.referenceNumber || savedSheet.id.slice(0, 8);
+      const customerLabel = (savedSheet.customerName || savedSheet.consigneeName || 'Valued Customer').trim();
+      const amountLine = hasCustomAmt
+        ? `*Amount to Pay:* ₹${formatIndianCurrency(parsedAmt)}\n`
+        : (paymentPrompt.billTotal > 0 ? `*Order Total:* ₹${formatIndianCurrency(paymentPrompt.billTotal)}\n` : '');
+
+      const message =
+        `*${biz.companyName}*\n` +
+        `Order Confirmed for *${customerLabel}* (${orderRef})\n` +
+        amountLine +
+        `\n*Pay via PhonePe / GPay / UPI:*\n` +
+        `UPI ID: ${upi}\n` +
+        `Bank: ${biz.bankName} | A/c: ${biz.bankAccountNo} | IFSC: ${biz.bankBranchIfsc}\n\n` +
+        `*Open Payment Scanner QR & Invoice PDF:*\n${payLink}\n\n` +
+        `Thank you for your business!`;
+
+      const waUrl = `https://wa.me/${digits}?text=${encodeURIComponent(message)}`;
+      setPaymentPrompt(null);
+
+      const isMobile = /Android|iPhone|iPad|iPod|webOS|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent || '');
+      if (isMobile) {
+        window.location.href = waUrl;
+      } else {
+        const opened = window.open(waUrl, '_blank', 'noopener,noreferrer');
+        if (!opened) {
+          window.location.href = waUrl;
+        }
+      }
+    } catch (err: any) {
+      setPaymentPrompt((prev) =>
+        prev ? { ...prev, sending: false, error: err?.message || 'Failed to prepare payment request.' } : prev
+      );
+    }
+  };
+
+  const handleShareScannerImage = async () => {
+    if (!paymentPrompt) return;
+    setPaymentPrompt({ ...paymentPrompt, sending: true, error: undefined });
+    try {
+      const savedSheet = await persistPaymentScannerSnapshot(paymentPrompt);
+      const biz = resolveBusinessSettings(businessSettings);
+      const parsedAmt = parseFloat(paymentPrompt.amount);
+      const amtText = !isNaN(parsedAmt) && parsedAmt > 0 ? ` | Amount: ₹${formatIndianCurrency(parsedAmt)}` : '';
+      const customerLabel = (savedSheet.customerName || savedSheet.consigneeName || 'Customer').trim();
+      const qrFile = dataUrlToFile(paymentPrompt.scannerDataUrl, `${customerLabel}_payment_scanner`);
+
+      if (qrFile && typeof navigator !== 'undefined' && typeof navigator.canShare === 'function' && navigator.canShare({ files: [qrFile] })) {
+        try {
+          await navigator.share({
+            files: [qrFile],
+            title: `${biz.companyName} - Payment Scanner`,
+            text: `Order Confirmed for ${customerLabel}${amtText}\nUPI ID: ${paymentPrompt.upiId.trim() || biz.upiId}`
+          });
+          setPaymentPrompt(null);
+          return;
+        } catch (err: any) {
+          if (err?.name === 'AbortError') {
+            setPaymentPrompt((prev) => (prev ? { ...prev, sending: false } : prev));
+            return;
+          }
+        }
+      }
+
+      // Desktop / non-file-share fallback: download scanner image cleanly
+      if (typeof document !== 'undefined') {
+        const a = document.createElement('a');
+        a.href = paymentPrompt.scannerDataUrl;
+        a.download = qrFile?.name || 'payment-scanner.jpg';
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+      }
+      setShareNotice('Payment Scanner image downloaded — attach and send it to the customer.');
+      setTimeout(() => setShareNotice(null), 5000);
+      setPaymentPrompt(null);
+    } catch (err: any) {
+      setPaymentPrompt((prev) =>
+        prev ? { ...prev, sending: false, error: err?.message || 'Failed to share scanner image.' } : prev
+      );
+    }
   };
 
   const confirmDelete = async () => {
@@ -873,6 +1109,258 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
           onUpdateSheet={handleUpdateFromProforma}
         />
       )}
+
+      {/* Order Confirmed — Upload / Use Default Scanner & Send Payment Request Modal */}
+      {paymentPrompt && (() => {
+        const halfAmt = paymentPrompt.billTotal > 0 ? Math.round((paymentPrompt.billTotal / 2) * 100) / 100 : 0;
+        const parsedCustom = parseFloat(paymentPrompt.amount);
+        const isCustomAmtValid = !isNaN(parsedCustom) && parsedCustom > 0;
+        const balanceAfterOnline =
+          isCustomAmtValid && paymentPrompt.billTotal > parsedCustom
+            ? Math.round((paymentPrompt.billTotal - parsedCustom) * 100) / 100
+            : 0;
+        const isUsingDefaultScanner = paymentPrompt.scannerDataUrl === paymentPrompt.defaultScannerUrl;
+
+        return (
+          <div className="modal-overlay" onClick={() => setPaymentPrompt(null)}>
+            <div
+              className="modal-content"
+              onClick={(e) => e.stopPropagation()}
+              style={{ maxWidth: '460px', width: '94%', padding: '1.25rem', maxHeight: '92vh', overflowY: 'auto' }}
+            >
+              <input
+                ref={scannerFileInputRef}
+                type="file"
+                accept="image/*"
+                style={{ display: 'none' }}
+                onChange={handleScannerImageUpload}
+              />
+
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.85rem', borderBottom: '1px solid var(--border-light)', paddingBottom: '0.65rem' }}>
+                <div>
+                  <h3 style={{ margin: 0, fontSize: '1.08rem', fontWeight: 800, color: '#15803d', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+                    <CheckSquare size={18} /> Order Confirmed &mdash; Payment Scanner
+                  </h3>
+                  <p style={{ margin: '0.15rem 0 0', fontSize: '0.78rem', color: 'var(--text-muted)' }}>
+                    {paymentPrompt.sheet.customerName || 'Direct Customer'} &bull; {paymentPrompt.sheet.referenceNumber || 'Order'}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  style={{ padding: '4px' }}
+                  onClick={() => setPaymentPrompt(null)}
+                >
+                  <X size={18} />
+                </button>
+              </div>
+
+              <form onSubmit={handleSendWhatsAppPayment} style={{ display: 'flex', flexDirection: 'column', gap: '0.9rem' }}>
+                {/* Scanner QR Code Box (defaults to Bank Details scanner; allows upload/change) */}
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '0.9rem',
+                    padding: '0.75rem',
+                    borderRadius: '10px',
+                    backgroundColor: 'var(--bg-subtle, #f8fafc)',
+                    border: '1px solid var(--border-medium)',
+                    flexWrap: 'wrap'
+                  }}
+                >
+                  <img
+                    src={paymentPrompt.scannerDataUrl}
+                    alt="Payment Scanner QR"
+                    style={{
+                      width: '82px',
+                      height: '82px',
+                      objectFit: 'contain',
+                      backgroundColor: '#ffffff',
+                      border: '1px solid var(--border-light)',
+                      borderRadius: '8px',
+                      padding: '4px',
+                      flexShrink: 0
+                    }}
+                  />
+                  <div style={{ flex: 1, minWidth: '175px', display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
+                    <span
+                      style={{
+                        alignSelf: 'flex-start',
+                        fontSize: '0.68rem',
+                        fontWeight: 700,
+                        textTransform: 'uppercase',
+                        padding: '2px 6px',
+                        borderRadius: '4px',
+                        backgroundColor: isUsingDefaultScanner ? '#dcfce7' : '#dbeafe',
+                        color: isUsingDefaultScanner ? '#15803d' : '#1d4ed8',
+                        border: `1px solid ${isUsingDefaultScanner ? '#86efac' : '#93c5fd'}`
+                      }}
+                    >
+                      {isUsingDefaultScanner ? 'Default Bank Scanner' : 'Custom Scanner Image'}
+                    </span>
+
+                    <div style={{ display: 'flex', gap: '0.35rem', flexWrap: 'wrap' }}>
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        onClick={() => scannerFileInputRef.current?.click()}
+                        style={{ fontSize: '0.75rem', padding: '0.3rem 0.55rem', display: 'inline-flex', alignItems: 'center', gap: '0.3rem', fontWeight: 700 }}
+                      >
+                        <Upload size={13} /> Change Scanner
+                      </button>
+
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        disabled={paymentPrompt.generatingQr}
+                        onClick={handleGenerateConfirmQr}
+                        style={{ fontSize: '0.75rem', padding: '0.3rem 0.55rem', display: 'inline-flex', alignItems: 'center', gap: '0.3rem', fontWeight: 700 }}
+                      >
+                        <QrCode size={13} /> {paymentPrompt.generatingQr ? '...' : 'QR from UPI'}
+                      </button>
+
+                      {!isUsingDefaultScanner && (
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm"
+                          onClick={() => setPaymentPrompt({ ...paymentPrompt, scannerDataUrl: paymentPrompt.defaultScannerUrl, error: undefined })}
+                          style={{ fontSize: '0.73rem', padding: '0.28rem 0.45rem', display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}
+                        >
+                          <RotateCcw size={12} /> Use Default
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                <div>
+                  <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 700, color: 'var(--text-main)', marginBottom: '0.25rem' }}>
+                    Your UPI ID (from Bank Details):
+                  </label>
+                  <input
+                    type="text"
+                    value={paymentPrompt.upiId}
+                    onChange={(e) => setPaymentPrompt({ ...paymentPrompt, upiId: e.target.value, error: undefined })}
+                    placeholder="yourname@bank"
+                    required
+                  />
+                </div>
+
+                <div>
+                  <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 700, color: 'var(--text-main)', marginBottom: '0.25rem' }}>
+                    Customer WhatsApp / Phone Number:
+                  </label>
+                  <input
+                    type="tel"
+                    value={paymentPrompt.phone}
+                    onChange={(e) => setPaymentPrompt({ ...paymentPrompt, phone: e.target.value, error: undefined })}
+                    placeholder="10-digit customer mobile number"
+                    autoFocus={!paymentPrompt.phone}
+                  />
+                </div>
+
+                <div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.25rem', gap: '0.5rem', flexWrap: 'wrap' }}>
+                    <label style={{ fontSize: '0.8rem', fontWeight: 700, color: 'var(--text-main)' }}>
+                      Amount to Pay (₹) <span style={{ fontWeight: 500, color: 'var(--text-muted)' }}>(Optional)</span>:
+                    </label>
+                    {paymentPrompt.billTotal > 0 && (
+                      <span style={{ fontSize: '0.74rem', color: 'var(--text-muted)', fontWeight: 600 }}>
+                        Bill Total: ₹{formatIndianCurrency(paymentPrompt.billTotal)}
+                      </span>
+                    )}
+                  </div>
+                  <input
+                    type="number"
+                    min={0}
+                    step="any"
+                    value={paymentPrompt.amount}
+                    onChange={(e) => setPaymentPrompt({ ...paymentPrompt, amount: e.target.value, error: undefined })}
+                    placeholder="Optional: leave blank or enter amount"
+                  />
+                  {paymentPrompt.billTotal > 0 && (
+                    <div style={{ display: 'flex', gap: '0.35rem', marginTop: '0.4rem', flexWrap: 'wrap' }}>
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        style={{ padding: '2px 8px', fontSize: '0.72rem' }}
+                        onClick={() => setPaymentPrompt({ ...paymentPrompt, amount: String(paymentPrompt.billTotal), error: undefined })}
+                      >
+                        Full (₹{formatIndianCurrency(paymentPrompt.billTotal)})
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        style={{ padding: '2px 8px', fontSize: '0.72rem' }}
+                        onClick={() => setPaymentPrompt({ ...paymentPrompt, amount: String(halfAmt), error: undefined })}
+                      >
+                        Half / 50% (₹{formatIndianCurrency(halfAmt)})
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-sm"
+                        style={{ padding: '2px 8px', fontSize: '0.72rem', color: 'var(--text-muted)' }}
+                        onClick={() => setPaymentPrompt({ ...paymentPrompt, amount: '', error: undefined })}
+                      >
+                        Optional (Blank)
+                      </button>
+                    </div>
+                  )}
+                  {balanceAfterOnline > 0 && (
+                    <div style={{ marginTop: '0.3rem', fontSize: '0.74rem', color: '#0f766e', fontWeight: 600 }}>
+                      Online request: ₹{formatIndianCurrency(parsedCustom)} &bull; Cash / remaining: ₹{formatIndianCurrency(balanceAfterOnline)}
+                    </div>
+                  )}
+                </div>
+
+                <label style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', fontSize: '0.78rem', color: 'var(--text-muted)', cursor: 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    checked={paymentPrompt.saveAsDefault}
+                    onChange={(e) => setPaymentPrompt({ ...paymentPrompt, saveAsDefault: e.target.checked })}
+                  />
+                  <span>Save this Scanner &amp; UPI ID as default in Settings &amp; DB</span>
+                </label>
+
+                {paymentPrompt.error && (
+                  <div style={{ fontSize: '0.8rem', color: '#dc2626', fontWeight: 600 }}>
+                    {paymentPrompt.error}
+                  </div>
+                )}
+
+                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.45rem', marginTop: '0.2rem', flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    onClick={() => setPaymentPrompt(null)}
+                  >
+                    Skip
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    disabled={paymentPrompt.sending}
+                    onClick={handleShareScannerImage}
+                    style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem', color: '#2563eb', fontWeight: 700 }}
+                  >
+                    <Share2 size={14} /> Share Scanner Image
+                  </button>
+                  <button
+                    type="submit"
+                    className="btn btn-primary btn-sm"
+                    disabled={paymentPrompt.sending}
+                    style={{ backgroundColor: '#16a34a', borderColor: '#15803d', display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}
+                  >
+                    <MessageCircle size={15} />
+                    <span>{paymentPrompt.sending ? 'Opening...' : 'Send on WhatsApp'}</span>
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 };

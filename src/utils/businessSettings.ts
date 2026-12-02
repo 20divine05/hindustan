@@ -166,13 +166,31 @@ export async function processBrandImageUpload(
   }
 }
 
-export async function generateUpiQrDataUrl(upiId: string, payeeName?: string): Promise<string> {
-  const pa = upiId.trim();
-  if (!pa) {
+export function buildUpiPayUri(params: {
+  upiId: string;
+  payeeName?: string;
+  amount?: number;
+  note?: string;
+}): string {
+  const pa = (params.upiId || '').trim();
+  if (!pa) return '';
+  const pn = (params.payeeName || DEFAULT_BUSINESS_SETTINGS.companyName).trim();
+  let uri = `upi://pay?pa=${encodeURIComponent(pa)}&pn=${encodeURIComponent(pn)}`;
+  if (typeof params.amount === 'number' && Number.isFinite(params.amount) && params.amount > 0) {
+    uri += `&am=${params.amount.toFixed(2)}`;
+  }
+  uri += '&cu=INR';
+  if (params.note && params.note.trim()) {
+    uri += `&tn=${encodeURIComponent(params.note.trim())}`;
+  }
+  return uri;
+}
+
+export async function generateUpiQrDataUrl(upiId: string, payeeName?: string, amount?: number): Promise<string> {
+  const upiUri = buildUpiPayUri({ upiId, payeeName, amount });
+  if (!upiUri) {
     throw new Error('Please enter a valid UPI ID first.');
   }
-  const pn = encodeURIComponent((payeeName || 'Hindustan Saw Mills').trim());
-  const upiUri = `upi://pay?pa=${encodeURIComponent(pa)}&pn=${pn}&cu=INR`;
   return QRCode.toDataURL(upiUri, {
     width: 320,
     margin: 1,
@@ -181,6 +199,25 @@ export async function generateUpiQrDataUrl(upiId: string, payeeName?: string): P
       light: '#ffffff'
     }
   });
+}
+
+export function dataUrlToFile(dataUrl: string, filenameBase: string): File | null {
+  if (!dataUrl || typeof File === 'undefined' || !dataUrl.includes(',')) return null;
+  try {
+    const [header, b64] = dataUrl.split(',');
+    const mimeMatch = header.match(/data:([^;]+)/);
+    const mime = mimeMatch ? mimeMatch[1] : 'image/png';
+    const ext = mime.includes('jpeg') || mime.includes('jpg') ? 'jpg' : mime.includes('webp') ? 'webp' : 'png';
+    const binary = atob(b64);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    const cleanBase = (filenameBase || 'payment-scanner').replace(/[^a-zA-Z0-9_-]/g, '_');
+    return new File([bytes], `${cleanBase}.${ext}`, { type: mime });
+  } catch {
+    return null;
+  }
 }
 
 function resolveFaviconMimeType(href: string): string {

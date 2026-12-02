@@ -102,6 +102,8 @@ export interface ProformaInvoiceExportData {
   bankAccountNo?: string;
   bankIfsc?: string;
   upiId?: string;
+  sellerCompanyName?: string;
+  upiQrDataUrl?: string;
   attachedFiles?: MeasurementSheetAttachment[];
   pageOrder?: string[];
 }
@@ -2232,7 +2234,7 @@ export function createProformaInvoiceDoc(
   doc.setTextColor(22, 101, 52);
   doc.text('Scan & Pay via UPI', 95, blockY + 3.8, { align: 'center' });
 
-  const qrDataUrl = biz.upiQrDataUrl || PAYMENT_QR_BASE64;
+  const qrDataUrl = invoiceData?.upiQrDataUrl || biz.upiQrDataUrl || PAYMENT_QR_BASE64;
   try {
     doc.addImage(qrDataUrl, detectImageDataUrlFormat(qrDataUrl), 86.5, blockY + 5.2, 17, 17);
   } catch (err) {

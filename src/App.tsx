@@ -99,6 +99,7 @@ const MainApp: React.FC<{ onNavigateToAdmin?: () => void }> = ({ onNavigateToAdm
               setActiveSheet((prev) => (prev?.id === updatedSheet.id ? updatedSheet : prev));
             }}
             businessSettings={settings}
+            onUpdateSettings={handleUpdateSettings}
           />
         )}
 
