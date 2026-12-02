@@ -2,8 +2,6 @@ import QRCode from 'qrcode';
 import type { BusinessSettings } from '../types';
 
 export const SETTINGS_STORAGE_KEY = 'timberpro_business_settings';
-const TESTING_UPI_MIGRATION_KEY = 'timberpro_testing_upi_migrated_v1';
-export const DEFAULT_TESTING_UPI_ID = '9986580923@ibl';
 
 export const DEFAULT_BUSINESS_SETTINGS: BusinessSettings = {
   companyName: 'HINDUSTAN SAW MILLS AND WOOD INDUSTRIES',
@@ -20,7 +18,7 @@ export const DEFAULT_BUSINESS_SETTINGS: BusinessSettings = {
   bankName: 'ICICI BANK',
   bankAccountNo: '464205000153',
   bankBranchIfsc: 'JP NAGAR & ICIC0004642',
-  upiId: DEFAULT_TESTING_UPI_ID,
+  upiId: 'hindustansawmill@icici',
   upiQrDataUrl: '',
   sqftFormulaType: 'standard_1face',
   currencySymbol: '₹',
@@ -90,16 +88,7 @@ export function loadBusinessSettings(): BusinessSettings {
     const stored = localStorage.getItem(SETTINGS_STORAGE_KEY);
     if (!stored) return { ...DEFAULT_BUSINESS_SETTINGS };
     const parsed = JSON.parse(stored);
-    const resolved = resolveBusinessSettings(parsed);
-    if (
-      resolved.upiId === 'hindustansawmill@icici' &&
-      !localStorage.getItem(TESTING_UPI_MIGRATION_KEY)
-    ) {
-      resolved.upiId = DEFAULT_TESTING_UPI_ID;
-      localStorage.setItem(TESTING_UPI_MIGRATION_KEY, '1');
-      localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(resolved));
-    }
-    return resolved;
+    return resolveBusinessSettings(parsed);
   } catch {
     return { ...DEFAULT_BUSINESS_SETTINGS };
   }
@@ -177,31 +166,13 @@ export async function processBrandImageUpload(
   }
 }
 
-export function buildUpiPayUri(params: {
-  upiId: string;
-  payeeName?: string;
-  amount?: number;
-  note?: string;
-}): string {
-  const pa = (params.upiId || '').trim();
-  if (!pa) return '';
-  const pn = (params.payeeName || DEFAULT_BUSINESS_SETTINGS.companyName).trim();
-  let uri = `upi://pay?pa=${encodeURIComponent(pa)}&pn=${encodeURIComponent(pn)}`;
-  if (typeof params.amount === 'number' && Number.isFinite(params.amount) && params.amount > 0) {
-    uri += `&am=${params.amount.toFixed(2)}`;
-  }
-  uri += '&cu=INR';
-  if (params.note && params.note.trim()) {
-    uri += `&tn=${encodeURIComponent(params.note.trim())}`;
-  }
-  return uri;
-}
-
-export async function generateUpiQrDataUrl(upiId: string, payeeName?: string, amount?: number): Promise<string> {
-  const upiUri = buildUpiPayUri({ upiId, payeeName, amount });
-  if (!upiUri) {
+export async function generateUpiQrDataUrl(upiId: string, payeeName?: string): Promise<string> {
+  const pa = upiId.trim();
+  if (!pa) {
     throw new Error('Please enter a valid UPI ID first.');
   }
+  const pn = encodeURIComponent((payeeName || 'Hindustan Saw Mills').trim());
+  const upiUri = `upi://pay?pa=${encodeURIComponent(pa)}&pn=${pn}&cu=INR`;
   return QRCode.toDataURL(upiUri, {
     width: 320,
     margin: 1,
