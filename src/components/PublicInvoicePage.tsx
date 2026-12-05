@@ -1,7 +1,7 @@
 import React, { useEffect, useState, useMemo, useRef } from 'react';
 import { FileDown, Printer, FileText, AlertCircle, Copy, Check, Download } from 'lucide-react';
 import { dbService } from '../services/db';
-import { getProformaInvoicePdfBlob, printProformaInvoicePdf, type ProformaInvoiceExportData } from '../utils/exportPdf';
+import type { ProformaInvoiceExportData } from '../utils/exportPdf';
 import { formatIndianCurrency } from '../utils/indianNumberWords';
 import { calculateRFT, calculateTotals, calculateSheetAmount, calculateSheetSqft, isCftRftOnlyWood, isTimberRftBilled, isTimberSqftBilled, resolveSheetRateUnit, resolveSheetWidth, getCutLogItemSectionHeading, getCutLogItemDescription, sortTimberEntries } from '../utils/calculator';
 import { dataUrlToFile, resolveBusinessSettings } from '../utils/businessSettings';
@@ -174,40 +174,52 @@ export const PublicInvoicePage: React.FC<PublicInvoicePageProps> = ({
       return;
     }
 
-    const { blob, filename } = getProformaInvoicePdfBlob(sheet, businessSettings, resolvedExportData);
-    const url = URL.createObjectURL(blob);
+    let cancelled = false;
+    let generatedUrl: string | null = null;
+    let uiTimer: ReturnType<typeof setTimeout> | undefined;
 
-    const pdfTitle = filename.replace(/\.pdf$/i, '');
-    if (typeof document !== 'undefined' && pdfTitle) {
-      document.title = pdfTitle;
-    }
+    void (async () => {
+      const { getProformaInvoicePdfBlob } = await import('../utils/exportPdf');
+      if (cancelled) return;
+      const { blob, filename } = getProformaInvoicePdfBlob(sheet, businessSettings, resolvedExportData);
+      if (cancelled) return;
+      const url = URL.createObjectURL(blob);
+      generatedUrl = url;
 
-    // Open the raw PDF directly in browser PDF viewer when NOT in direct pay/qr mode
-    const ua = typeof navigator !== 'undefined' ? (navigator.userAgent || '') : '';
-    const isAndroid = /Android/i.test(ua);
-    let redirectAttempted = false;
-
-    if (!isPayMode && !isAndroid && typeof window !== 'undefined') {
-      didRedirectRef.current = true;
-      redirectAttempted = true;
-      try {
-        window.location.replace(url);
-      } catch {
-        didRedirectRef.current = false;
-        redirectAttempted = false;
+      const pdfTitle = filename.replace(/\.pdf$/i, '');
+      if (typeof document !== 'undefined' && pdfTitle) {
+        document.title = pdfTitle;
       }
-    }
 
-    const uiTimer = setTimeout(() => {
-      setPdfUrl(url);
-      setPdfFilename(filename);
-      setShowFallback(true);
-    }, isPayMode ? 0 : (redirectAttempted ? 2000 : 0));
+      // Open the raw PDF directly in browser PDF viewer when NOT in direct pay/qr mode
+      const ua = typeof navigator !== 'undefined' ? (navigator.userAgent || '') : '';
+      const isAndroid = /Android/i.test(ua);
+      let redirectAttempted = false;
+
+      if (!isPayMode && !isAndroid && typeof window !== 'undefined') {
+        didRedirectRef.current = true;
+        redirectAttempted = true;
+        try {
+          window.location.replace(url);
+        } catch {
+          didRedirectRef.current = false;
+          redirectAttempted = false;
+        }
+      }
+
+      uiTimer = setTimeout(() => {
+        if (cancelled) return;
+        setPdfUrl(url);
+        setPdfFilename(filename);
+        setShowFallback(true);
+      }, isPayMode ? 0 : (redirectAttempted ? 2000 : 0));
+    })();
 
     return () => {
-      clearTimeout(uiTimer);
-      if (!didRedirectRef.current) {
-        URL.revokeObjectURL(url);
+      cancelled = true;
+      if (uiTimer) clearTimeout(uiTimer);
+      if (generatedUrl && !didRedirectRef.current) {
+        URL.revokeObjectURL(generatedUrl);
       }
     };
   }, [sheet, resolvedExportData, businessSettings, biz.companyName, isPayMode, isQrOnlyMode]);
@@ -221,20 +233,22 @@ export const PublicInvoicePage: React.FC<PublicInvoicePageProps> = ({
     document.body.removeChild(a);
   };
 
-  const handleDownloadPdf = () => {
+  const handleDownloadPdf = async () => {
     if (pdfUrl) {
       triggerPdfBlobDownload(pdfUrl, pdfFilename);
       return;
     }
     if (!sheet || !resolvedExportData) return;
+    const { getProformaInvoicePdfBlob } = await import('../utils/exportPdf');
     const { blob, filename } = getProformaInvoicePdfBlob(sheet, businessSettings, resolvedExportData);
     const url = URL.createObjectURL(blob);
     triggerPdfBlobDownload(url, filename);
     setTimeout(() => URL.revokeObjectURL(url), 10000);
   };
 
-  const handlePrint = () => {
+  const handlePrint = async () => {
     if (!sheet || !resolvedExportData) return;
+    const { printProformaInvoicePdf } = await import('../utils/exportPdf');
     printProformaInvoicePdf(sheet, businessSettings, resolvedExportData);
   };
 

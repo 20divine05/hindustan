@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import {
   Plus,
   FileSpreadsheet,
@@ -20,7 +20,6 @@ import { dbService } from '../services/db';
 import { formatCompact, formatValue, formatInvoiceTimestamp } from '../utils/calculator';
 import { useAuth } from '../contexts/AuthContext';
 import { ConfirmModal } from '../components/ConfirmModal';
-import { exportSheetToPdf } from '../utils/exportPdf';
 import { resolveBusinessSettings } from '../utils/businessSettings';
 
 interface DashboardPageProps {
@@ -57,25 +56,38 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
     setLoading(false);
   };
 
-  // Compute aggregate stats across all sheets
+  // Compute aggregate stats across all sheets (memoized to avoid looping on search input)
   const totalSheetsCount = sheets.length;
-  const totalCumulativePieces = sheets.reduce((sum, s) => sum + (s.totalPieces || 0), 0);
-  const totalCumulativeCft = sheets.reduce((sum, s) => sum + (s.totalCft || 0), 0);
-  const totalCumulativeSqft = sheets.reduce((sum, s) => sum + (s.totalSqft || 0), 0);
+  const { totalCumulativePieces, totalCumulativeCft, totalCumulativeSqft } = useMemo(() => {
+    let pieces = 0;
+    let cft = 0;
+    let sqft = 0;
+    for (const s of sheets) {
+      pieces += s.totalPieces || 0;
+      cft += s.totalCft || 0;
+      sqft += s.totalSqft || 0;
+    }
+    return {
+      totalCumulativePieces: pieces,
+      totalCumulativeCft: cft,
+      totalCumulativeSqft: sqft
+    };
+  }, [sheets]);
 
   // Filter sheets by search query
-  const filteredSheets = sheets.filter((s) => {
+  const recentSheets = useMemo(() => {
     const q = searchQuery.toLowerCase();
-    return (
-      s.sheetName.toLowerCase().includes(q) ||
-      (s.customerName && s.customerName.toLowerCase().includes(q)) ||
-      (s.createdByName && s.createdByName.toLowerCase().includes(q)) ||
-      (s.projectName && s.projectName.toLowerCase().includes(q)) ||
-      (s.referenceNumber && s.referenceNumber.toLowerCase().includes(q))
-    );
-  });
-
-  const recentSheets = filteredSheets.slice(0, 5);
+    const filtered = q
+      ? sheets.filter((s) =>
+          s.sheetName.toLowerCase().includes(q) ||
+          (s.customerName && s.customerName.toLowerCase().includes(q)) ||
+          (s.createdByName && s.createdByName.toLowerCase().includes(q)) ||
+          (s.projectName && s.projectName.toLowerCase().includes(q)) ||
+          (s.referenceNumber && s.referenceNumber.toLowerCase().includes(q))
+        )
+      : sheets;
+    return filtered.slice(0, 5);
+  }, [sheets, searchQuery]);
 
   const handleDuplicate = async (sheetId: string) => {
     const uid = user?.id || 'guest';
@@ -120,8 +132,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
               width: '64px',
               height: '64px',
               objectFit: 'contain',
-              flexShrink: 0,
-              filter: 'drop-shadow(0 4px 12px rgba(38, 29, 21, 0.2))'
+              flexShrink: 0
             }}
           />
           <div>
@@ -404,13 +415,13 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                           style={{ padding: '5px' }}
                           onClick={async () => {
                             const full = await dbService.getSheetById(sheet.id, user?.id || sheet.userId || 'guest', user?.role || 'admin');
-                            if (full) {
-                              exportSheetToPdf(full);
-                            } else if ((sheet.items && sheet.items.length > 0) || sheet.totalEntries === 0) {
-                              exportSheetToPdf(sheet);
-                            } else {
+                            const targetSheet = full || (((sheet.items && sheet.items.length > 0) || sheet.totalEntries === 0) ? sheet : null);
+                            if (!targetSheet) {
                               alert('Could not load measurement rows from the database. Please check your connection and try again.');
+                              return;
                             }
+                            const { exportSheetToPdf } = await import('../utils/exportPdf');
+                            exportSheetToPdf(targetSheet);
                           }}
                         >
                           <FileDown size={14} />

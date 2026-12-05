@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useMemo } from 'react';
+import React, { useState, useEffect, useRef, useMemo, lazy, Suspense } from 'react';
 import {
   Save,
   FileDown,
@@ -48,8 +48,6 @@ import { RoundLogTable } from '../components/RoundLogTable';
 import { RoundLogGirthSorting } from '../components/RoundLogGirthSorting';
 import { RoundLogSlabPricing } from '../components/RoundLogSlabPricing';
 import { ConfirmModal } from '../components/ConfirmModal';
-import { ProformaInvoiceModal } from '../components/ProformaInvoiceModal';
-import { PrintableProformaInvoice } from '../components/PrintableProformaInvoice';
 import { calculateRFT, calculateTotals, calculateSheetAmount, calculateSheetSqft, extractWhatsAppDigits, isCftRftOnlyWood, isRftEligibleWood, isTimberRftBilled, isTimberSqftBilled, resolveSheetRateUnit, resolveSheetWidth, formatValue, formatInvoiceTimestamp, sortTimberEntries, groupTimberByWood, calculateRow, getCutLogItemDescription, getCutLogItemSectionHeading, normalizeTeakGrade } from '../utils/calculator';
 import {
   calculateRoundLogTotals,
@@ -61,7 +59,14 @@ import {
 } from '../utils/roundLogCalculator';
 import { formatIndianCurrency } from '../utils/indianNumberWords';
 import { exportSheetToCsv } from '../utils/exportCsv';
-import { exportSheetToPdf, printProformaInvoicePdf, getProformaInvoicePdfBlob, type ProformaInvoiceExportData } from '../utils/exportPdf';
+import type { ProformaInvoiceExportData } from '../utils/exportPdf';
+
+const ProformaInvoiceModal = lazy(() =>
+  import('../components/ProformaInvoiceModal').then((m) => ({ default: m.ProformaInvoiceModal }))
+);
+const PrintableProformaInvoice = lazy(() =>
+  import('../components/PrintableProformaInvoice').then((m) => ({ default: m.PrintableProformaInvoice }))
+);
 import { resolveBusinessSettings } from '../utils/businessSettings';
 import { dbService, generateId, normalizeDefaultSheetName, sanitizeAndComputeSheet } from '../services/db';
 import { useAuth } from '../contexts/AuthContext';
@@ -329,7 +334,8 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
   // Track the ID of the sheet currently loaded in state so auto-save/onSaved never overwrites active user selections
   const loadedSheetIdRef = useRef<string | null>(sheetId);
   const sheetMetaRef = useRef<Partial<MeasurementSheet> | null>(sheetToEdit || null);
-  const pendingSavePayloadRef = useRef<{ sheet: Partial<MeasurementSheet>; userId: string } | null>(null);
+  const pendingDraftFlushRef = useRef<(() => void) | null>(null);
+  const pendingSavePayloadRef = useRef<{ build: () => Partial<MeasurementSheet>; userId: string } | null>(null);
   const onSavedRef = useRef(onSaved);
   onSavedRef.current = onSaved;
 
@@ -344,11 +350,20 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
 
   useEffect(() => {
     return () => {
+      const flushDraft = pendingDraftFlushRef.current;
+      if (flushDraft) {
+        pendingDraftFlushRef.current = null;
+        try {
+          flushDraft();
+        } catch {
+          // Ignore draft storage errors on unmount
+        }
+      }
       const pending = pendingSavePayloadRef.current;
       if (!pending) return;
       pendingSavePayloadRef.current = null;
       try {
-        const sanitized = sanitizeAndComputeSheet(pending.sheet, pending.userId);
+        const sanitized = sanitizeAndComputeSheet(pending.build(), pending.userId);
         void dbService.saveSheet(sanitized, pending.userId);
         onSavedRef.current?.(sanitized);
       } catch (err) {
@@ -436,8 +451,10 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
     }
   }, [sheetToEdit]);
 
-  // Retrieve all known customers across past sheets & customer directory
-  const getAllKnownCustomers = (): SavedCustomer[] => {
+  // Cache customer directory in memory so typing into Customer Name / Phone never parses localStorage JSON on every keystroke
+  const knownCustomersCacheRef = useRef<SavedCustomer[] | null>(null);
+
+  const loadKnownCustomersFromStorage = (): SavedCustomer[] => {
     const map = new Map<string, SavedCustomer>();
     try {
       const data = localStorage.getItem('timberpro_local_sheets');
@@ -467,7 +484,14 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
         }
       }
     } catch { }
-    return Array.from(map.values());
+    const list = Array.from(map.values());
+    knownCustomersCacheRef.current = list;
+    return list;
+  };
+
+  // Retrieve cached customer list across past sheets & customer directory
+  const getAllKnownCustomers = (): SavedCustomer[] => {
+    return knownCustomersCacheRef.current || loadKnownCustomersFromStorage();
   };
 
   const handlePhoneInputChange = (val: string) => {
@@ -532,6 +556,7 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
         stateCode: customerStateCode,
         projectName
       });
+      knownCustomersCacheRef.current = null;
     }
   };
 
@@ -720,7 +745,9 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
   };
 
   // Real-time unrounded totals calculation for cut logs
-  const totals = calculateTotals(items, businessSettings?.sqftFormulaType, ratePerCft);
+  const totals = useMemo(() => {
+    return calculateTotals(items, businessSettings?.sqftFormulaType, ratePerCft);
+  }, [items, businessSettings?.sqftFormulaType, ratePerCft]);
 
   // Real-time totals calculation for round logs
   const roundLogTotals = useMemo(() => {
@@ -1224,18 +1251,13 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
     }
   }, [items.length, roundLogItems.length]);
 
-  // Auto-save sheet to database on every change (and queue flush on unmount so switching tabs never loses edits)
+  // Auto-save sheet to database on changes (debounced so mobile typing stays lag-free, flushed on unmount)
   useEffect(() => {
     if (isInitialMount.current) {
       isInitialMount.current = false;
       return;
     }
 
-    // Only save to permanent saved_sheets database if:
-    // 1. It is an existing sheet being edited
-    // 2. OR user has moved past Step 1 (to Step 2, Creator, 3, 4, 5, 6)
-    // 3. OR user has added timber measurement items
-    // 4. OR the sheet was previously persisted
     const shouldSaveToDatabase =
       isSheetPersistedRef.current ||
       hasProceededPastStep1Ref.current ||
@@ -1243,25 +1265,36 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
       items.length > 0 ||
       roundLogItems.length > 0;
 
-    const draftSheet = buildLiveSheetDraft(items);
     const uid = user?.id || 'guest';
 
-    // Always preserve working session draft
-    dbService.saveDraft(draftSheet);
+    // Always capture a flush callback without stringifying JSON synchronously on every keystroke
+    pendingDraftFlushRef.current = () => {
+      dbService.saveDraft(buildLiveSheetDraft(items));
+    };
+
+    const draftTimer = setTimeout(() => {
+      pendingDraftFlushRef.current = null;
+      dbService.saveDraft(buildLiveSheetDraft(items));
+    }, 220);
 
     if (!shouldSaveToDatabase) {
-      // Don't auto-save an empty "Direct Customer" sheet while still filling initial details on Step 1!
       pendingSavePayloadRef.current = null;
-      setSaveStatus('saved');
-      return;
+      setSaveStatus((prev) => (prev === 'saved' ? prev : 'saved'));
+      return () => clearTimeout(draftTimer);
     }
 
-    pendingSavePayloadRef.current = { sheet: draftSheet, userId: uid };
-    setSaveStatus('saving');
+    pendingSavePayloadRef.current = {
+      build: () => buildLiveSheetDraft(items),
+      userId: uid
+    };
+    setSaveStatus((prev) => (prev === 'saving' ? prev : 'saving'));
 
     const timer = setTimeout(async () => {
       try {
         pendingSavePayloadRef.current = null;
+        pendingDraftFlushRef.current = null;
+        const draftSheet = buildLiveSheetDraft(items);
+        dbService.saveDraft(draftSheet);
         const sheetObj = sanitizeAndComputeSheet(draftSheet, uid);
         const res = await dbService.saveSheet(sheetObj, uid);
         sheetMetaRef.current = res.sheet;
@@ -1276,9 +1309,12 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
         console.warn('Auto-save notice:', err);
         setSaveStatus('error');
       }
-    }, 300);
+    }, 350);
 
-    return () => clearTimeout(timer);
+    return () => {
+      clearTimeout(draftTimer);
+      clearTimeout(timer);
+    };
   }, [
     currentStep,
     sheetName,
@@ -1342,6 +1378,7 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
 
   // Save to database
   const handleSave = async () => {
+    pendingDraftFlushRef.current = null;
     pendingSavePayloadRef.current = null;
     isSheetPersistedRef.current = true;
     hasProceededPastStep1Ref.current = true;
@@ -1372,11 +1409,12 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
 
   // Create new clean sheet
   const handleNewCleanSheet = () => {
+    pendingDraftFlushRef.current = null;
     const pending = pendingSavePayloadRef.current;
     pendingSavePayloadRef.current = null;
     if (pending) {
       try {
-        const sanitized = sanitizeAndComputeSheet(pending.sheet, pending.userId);
+        const sanitized = sanitizeAndComputeSheet(pending.build(), pending.userId);
         void dbService.saveSheet(sanitized, pending.userId);
       } catch (err) {
         console.warn('Pre-reset flush save notice:', err);
@@ -1631,17 +1669,26 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
     return { current, exportData };
   };
 
-  const handleExportPdf = () => {
+  // Preload PDF/print chunk only when entering final Step 15 so click-handlers remain instant
+  useEffect(() => {
+    if (currentStep === 15) {
+      void import('../utils/exportPdf');
+    }
+  }, [currentStep]);
+
+  const handleExportPdf = async () => {
     persistCurrentCustomer();
     const { current, exportData } = getFullInvoiceExportData();
-    exportSheetToPdf(current, businessSettings, exportData);
     setIsActionsModalOpen(false);
+    const { exportSheetToPdf } = await import('../utils/exportPdf');
+    exportSheetToPdf(current, businessSettings, exportData);
   };
 
-  const handlePrint = () => {
+  const handlePrint = async () => {
     persistCurrentCustomer();
     setIsActionsModalOpen(false);
     const { current, exportData } = getFullInvoiceExportData();
+    const { printProformaInvoicePdf } = await import('../utils/exportPdf');
     printProformaInvoicePdf(current, businessSettings, exportData);
   };
 
@@ -1737,6 +1784,7 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
       }
 
       // 2. Generate official Proforma Invoice PDF named after customer & trigger local download
+      const { getProformaInvoicePdfBlob } = await import('../utils/exportPdf');
       const { blob, filename } = getProformaInvoicePdfBlob(current, businessSettings, exportData);
       const downloadUrl = URL.createObjectURL(blob);
       const a = document.createElement('a');
@@ -1800,6 +1848,7 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
   const handleNativePdfFileShare = async () => {
     persistCurrentCustomer();
     const { current, exportData } = getFullInvoiceExportData();
+    const { getProformaInvoicePdfBlob, exportSheetToPdf } = await import('../utils/exportPdf');
     const { blob, filename } = getProformaInvoicePdfBlob(current, businessSettings, exportData);
     const pdfFile = new File([blob], filename, { type: 'application/pdf' });
 
@@ -3287,8 +3336,10 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
             {/* Visual Service Banner */}
             <div className="calc-service-banner">
               <img
-                src="https://images.unsplash.com/photo-1533090161767-e6ffed986c88?auto=format&fit=crop&w=1200&q=80"
+                src="https://images.unsplash.com/photo-1533090161767-e6ffed986c88?auto=format&fit=crop&w=640&q=65"
                 alt="Plaining & Surface Milling"
+                loading="lazy"
+                decoding="async"
                 onError={(e) => { e.currentTarget.style.display = 'none'; }}
               />
               <div className="calc-service-banner-overlay">
@@ -3381,8 +3432,10 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
             {/* Visual Service Banner */}
             <div className="calc-service-banner">
               <img
-                src="https://images.unsplash.com/photo-1504148455328-c376907d081c?auto=format&fit=crop&w=1200&q=80"
+                src="https://images.unsplash.com/photo-1504148455328-c376907d081c?auto=format&fit=crop&w=640&q=65"
                 alt="Carpentry Works"
+                loading="lazy"
+                decoding="async"
                 onError={(e) => { e.currentTarget.style.display = 'none'; }}
               />
               <div className="calc-service-banner-overlay">
@@ -3430,8 +3483,10 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
             {/* Visual Service Banner */}
             <div className="calc-service-banner">
               <img
-                src="https://images.unsplash.com/photo-1601584115197-04ecc0da31d7?auto=format&fit=crop&w=800&q=80"
+                src="https://images.unsplash.com/photo-1601584115197-04ecc0da31d7?auto=format&fit=crop&w=640&q=65"
                 alt="Transportation & Delivery"
+                loading="lazy"
+                decoding="async"
                 onError={(e) => { e.currentTarget.style.display = 'none'; }}
               />
               <div className="calc-service-banner-overlay">
@@ -3479,8 +3534,10 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
             {/* Visual Service Banner */}
             <div className="calc-service-banner">
               <img
-                src="https://images.unsplash.com/photo-1586528116311-ad8dd3c8310d?auto=format&fit=crop&w=1200&q=80"
+                src="https://images.unsplash.com/photo-1586528116311-ad8dd3c8310d?auto=format&fit=crop&w=640&q=65"
                 alt="Other Miscellaneous Charges"
+                loading="lazy"
+                decoding="async"
                 onError={(e) => { e.currentTarget.style.display = 'none'; }}
               />
               <div className="calc-service-banner-overlay">
@@ -3540,8 +3597,10 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
             {/* Visual Service Banner */}
             <div className="calc-service-banner">
               <img
-                src="https://images.unsplash.com/photo-1554224155-6726b3ff858f?auto=format&fit=crop&w=1200&q=80"
+                src="https://images.unsplash.com/photo-1554224155-6726b3ff858f?auto=format&fit=crop&w=640&q=65"
                 alt="GST Tax Calculation"
+                loading="lazy"
+                decoding="async"
                 onError={(e) => { e.currentTarget.style.display = 'none'; }}
               />
               <div className="calc-service-banner-overlay">
@@ -5555,13 +5614,15 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
 
         {/* Proforma Invoice A4 Industrial Modal */}
         {isProformaModalOpen && (
-          <ProformaInvoiceModal
-            isOpen={isProformaModalOpen}
-            onClose={() => setIsProformaModalOpen(false)}
-            sheet={getCurrentSheetObject()}
-            businessSettings={businessSettings}
-            onUpdateSheet={handleUpdateFromProforma}
-          />
+          <Suspense fallback={null}>
+            <ProformaInvoiceModal
+              isOpen={isProformaModalOpen}
+              onClose={() => setIsProformaModalOpen(false)}
+              sheet={getCurrentSheetObject()}
+              businessSettings={businessSettings}
+              onUpdateSheet={handleUpdateFromProforma}
+            />
+          </Suspense>
         )}
 
         {/* Direct In-Place Edit Modal for Bill To / Ship To (Top Aligned, Compact & Live Synced) */}
@@ -6040,57 +6101,61 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
         )}
       </div>
 
-      {/* Printable Official Proforma Invoice (Rendered strictly when user prints) */}
-      <div className="sheet-print-container">
-        <PrintableProformaInvoice
-          businessSettings={businessSettings}
-          voucherType={voucherType}
-          invoiceNo={invoiceNo}
-          eWayBillNo={eWayBillNo}
-          invoiceDate={invoiceDate}
-          paymentTerms={paymentTerms}
-          buyerOrderNo={buyerOrderNo}
-          buyerOrderDate={buyerOrderDate}
-          destination={consigneeDistrict?.toUpperCase() || consigneeState?.toUpperCase() || destination?.toUpperCase() || 'KARNATAKA'}
-          motorVehicleNo={motorVehicleNo}
-          termsOfDelivery={termsOfDelivery}
-          consigneeName={consigneeName || customerName || ''}
-          consigneePhone={consigneePhone || customerPhone || ''}
-          consigneeAddress={consigneeAddress || customerAddress || ''}
-          consigneeGstin={consigneeGstin || customerGstin || ''}
-          consigneeState={consigneeState || destination || 'Karnataka'}
-          consigneeStateCode={consigneeStateCode || customerStateCode || '29'}
-          buyerName={customerName || consigneeName || ''}
-          buyerPhone={customerPhone || consigneePhone || ''}
-          buyerAddress={customerAddress || consigneeAddress || ''}
-          buyerGstin={customerGstin || consigneeGstin || ''}
-          buyerState={customerState || destination || consigneeState || 'Karnataka'}
-          buyerStateCode={customerStateCode || consigneeStateCode || '29'}
-          logType={logType}
-          roundLogOutputUnit={roundLogOutputUnit}
-          roundLogInputUnit={roundLogInputUnit}
-          roundLogItems={roundLogItems}
-          roundLogSlabRates={roundLogSlabRates}
-          items={sortedItems}
-          ratePerCft={ratePerCft}
-          additionalCharges={{
-            carpentry: carpentryCharges,
-            transportation: transportationCharges,
-            planing: planingCharges,
-            planingRatePerCft,
-            sawing: sawingCharges,
-            other: otherCharges,
-            otherLabel: otherChargesLabel
-          }}
-          discountAmount={discountAmount}
-          discountDesc={discountMode === 'percentage' ? `${discountValue}%` : undefined}
-          gstPercent={gstPercent}
-          gstTaxableBase={(customGstTaxableAmount > 0 && customGstTaxableAmount !== subtotalWithCharges) ? gstTaxableBase : undefined}
-          gstAmount={gstAmount}
-          finalGrandTotal={finalGrandTotal}
-          advanceAmount={advanceAmount}
-        />
-      </div>
+      {/* Printable Official Proforma Invoice (Mounted only on final step so Steps 1-14 stay fast) */}
+      {currentStep === 15 && (
+        <div className="sheet-print-container">
+          <Suspense fallback={null}>
+            <PrintableProformaInvoice
+              businessSettings={businessSettings}
+              voucherType={voucherType}
+              invoiceNo={invoiceNo}
+              eWayBillNo={eWayBillNo}
+              invoiceDate={invoiceDate}
+              paymentTerms={paymentTerms}
+              buyerOrderNo={buyerOrderNo}
+              buyerOrderDate={buyerOrderDate}
+              destination={consigneeDistrict?.toUpperCase() || consigneeState?.toUpperCase() || destination?.toUpperCase() || 'KARNATAKA'}
+              motorVehicleNo={motorVehicleNo}
+              termsOfDelivery={termsOfDelivery}
+              consigneeName={consigneeName || customerName || ''}
+              consigneePhone={consigneePhone || customerPhone || ''}
+              consigneeAddress={consigneeAddress || customerAddress || ''}
+              consigneeGstin={consigneeGstin || customerGstin || ''}
+              consigneeState={consigneeState || destination || 'Karnataka'}
+              consigneeStateCode={consigneeStateCode || customerStateCode || '29'}
+              buyerName={customerName || consigneeName || ''}
+              buyerPhone={customerPhone || consigneePhone || ''}
+              buyerAddress={customerAddress || consigneeAddress || ''}
+              buyerGstin={customerGstin || consigneeGstin || ''}
+              buyerState={customerState || destination || consigneeState || 'Karnataka'}
+              buyerStateCode={customerStateCode || consigneeStateCode || '29'}
+              logType={logType}
+              roundLogOutputUnit={roundLogOutputUnit}
+              roundLogInputUnit={roundLogInputUnit}
+              roundLogItems={roundLogItems}
+              roundLogSlabRates={roundLogSlabRates}
+              items={sortedItems}
+              ratePerCft={ratePerCft}
+              additionalCharges={{
+                carpentry: carpentryCharges,
+                transportation: transportationCharges,
+                planing: planingCharges,
+                planingRatePerCft,
+                sawing: sawingCharges,
+                other: otherCharges,
+                otherLabel: otherChargesLabel
+              }}
+              discountAmount={discountAmount}
+              discountDesc={discountMode === 'percentage' ? `${discountValue}%` : undefined}
+              gstPercent={gstPercent}
+              gstTaxableBase={(customGstTaxableAmount > 0 && customGstTaxableAmount !== subtotalWithCharges) ? gstTaxableBase : undefined}
+              gstAmount={gstAmount}
+              finalGrandTotal={finalGrandTotal}
+              advanceAmount={advanceAmount}
+            />
+          </Suspense>
+        </div>
+      )}
     </>
   );
 };

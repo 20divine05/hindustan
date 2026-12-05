@@ -1,10 +1,11 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { Plus, Trash2, Copy, AlertCircle, CornerDownLeft, X, Pencil } from 'lucide-react';
 import type { MeasurementItem } from '../types';
 import { calculateRFT, calculateRow, calculateSheetAmount, calculateSheetSqft, calculateTotals, formatValue, isCftRftOnlyWood, isRftEligibleWood, isTimberRftBilled, isTimberSqftBilled, normalizeTeakGrade, resolveSheetRateUnit } from '../utils/calculator';
 import { formatIndianCurrency } from '../utils/indianNumberWords';
 import { generateId } from '../services/db';
+import { useIsMobile, useKeyboardViewportOffsetVar } from '../utils/mobileViewport';
 
 export const CUT_LOG_WOOD_OPTIONS = [
   'Silver Wood',
@@ -83,38 +84,13 @@ export const MeasurementTable: React.FC<MeasurementTableProps> = ({
   const rateInputRef = useRef<HTMLInputElement>(null);
   const listBottomRef = useRef<HTMLDivElement>(null);
 
-  // Mobile virtual keyboard & calcy elevation tracking
+  // Mobile virtual keyboard & responsive viewport tracking (no scroll/resize re-renders)
+  const isMobileViewport = useIsMobile(768);
   const [isCalcyFocused, setIsCalcyFocused] = useState<boolean>(false);
-  const [calcyKeyboardOffset, setCalcyKeyboardOffset] = useState<number>(0);
   const calcyRef = useRef<HTMLFormElement>(null);
   const focusTimeoutRef = useRef<any>(null);
 
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-    const vv = window.visualViewport;
-    if (!vv) return;
-
-    const updateViewport = () => {
-      const windowH = window.innerHeight;
-      const visualH = vv.height;
-      const diff = windowH - visualH;
-      // On mobile when keyboard opens, diff is typically >= 80px
-      if (diff > 80) {
-        setCalcyKeyboardOffset(diff);
-        document.documentElement.style.setProperty('--calcy-keyboard-offset', `${Math.round(diff)}px`);
-      } else {
-        setCalcyKeyboardOffset(0);
-        document.documentElement.style.setProperty('--calcy-keyboard-offset', '0px');
-      }
-    };
-
-    vv.addEventListener('resize', updateViewport);
-    vv.addEventListener('scroll', updateViewport);
-    return () => {
-      vv.removeEventListener('resize', updateViewport);
-      vv.removeEventListener('scroll', updateViewport);
-    };
-  }, []);
+  useKeyboardViewportOffsetVar();
 
   const handleCalcyFocus = () => {
     if (focusTimeoutRef.current) clearTimeout(focusTimeoutRef.current);
@@ -178,8 +154,8 @@ export const MeasurementTable: React.FC<MeasurementTableProps> = ({
           : (isQuickSqft ? liveSqft * currentRateVal : liveCft * currentRateVal))
     : 0;
 
-  // Real-time table totals
-  const totals = calculateTotals(items, sqftConvention, defaultRate);
+  // Real-time table totals (memoized so typing in quick entry does not recompute all rows)
+  const totals = useMemo(() => calculateTotals(items, sqftConvention, defaultRate), [items, sqftConvention, defaultRate]);
 
   // Open price editing modal for any row
   const handleOpenPriceModal = (index: number) => {
@@ -913,7 +889,6 @@ export const MeasurementTable: React.FC<MeasurementTableProps> = ({
           onFocusCapture={handleCalcyFocus}
           onBlurCapture={handleCalcyBlur}
           className={`quick-add-bar no-print ${isCalcyFocused ? 'is-elevated-keyboard' : ''}`}
-          style={isCalcyFocused && calcyKeyboardOffset > 0 ? { bottom: `${calcyKeyboardOffset}px` } : undefined}
         >
           {/* Header shown when elevated above keyboard in phone view */}
           {isCalcyFocused && (
@@ -1459,7 +1434,8 @@ export const MeasurementTable: React.FC<MeasurementTableProps> = ({
 
         return (
           <>
-      {/* 2. Desktop Spreadsheet Table View */}
+      {/* 2. Desktop Spreadsheet Table View (Rendered only on desktop viewports) */}
+      {!isMobileViewport && (
       <div className="mobile-hide desktop-table-container">
         <div className="tally-table-container">
         <table className="calc-table">
@@ -1848,8 +1824,10 @@ export const MeasurementTable: React.FC<MeasurementTableProps> = ({
         </table>
       </div>
     </div>
+      )}
 
-      {/* 2. Mobile View: Single-line rows (Measurements + Price beside PCS + Delete) */}
+      {/* 2. Mobile View: Single-line rows (Rendered only on mobile viewports) */}
+      {isMobileViewport && (
       <div
         className="mobile-show measurement-mobile-list"
         style={{
@@ -2171,13 +2149,13 @@ export const MeasurementTable: React.FC<MeasurementTableProps> = ({
           </>
         )}
       </div>
+      )}
           </>
         );
       })()}
 
-
       {/* Summary Bar */}
-      {items.length > 0 && (
+      {!isMobileViewport && items.length > 0 && (
         <div
           className="mobile-hide"
           style={{
@@ -2228,9 +2206,7 @@ export const MeasurementTable: React.FC<MeasurementTableProps> = ({
                 justifyContent: 'center',
                 padding: '0.65rem',
                 paddingTop: 'calc(env(safe-area-inset-top, 0px) + 0.85rem)',
-                overflowY: 'auto',
-                backdropFilter: 'blur(8px)',
-                WebkitBackdropFilter: 'blur(8px)'
+                overflowY: 'auto'
               }}
               onClick={(e) => {
                 if (e.target === e.currentTarget) setEditPriceRowIndex(null);

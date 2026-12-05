@@ -5,7 +5,7 @@ import type { MeasurementSheet, BusinessSettings } from '../types';
 import { numberToIndianCurrencyWords, formatIndianCurrency } from '../utils/indianNumberWords';
 import { PAYMENT_QR_BASE64 } from '../utils/paymentQrBase64';
 import { resolveBusinessSettings } from '../utils/businessSettings';
-import { exportSheetToPdf, printProformaInvoicePdf } from '../utils/exportPdf';
+import type { ProformaInvoiceExportData } from '../utils/exportPdf';
 import { renderDimensionHtml, renderWithSmallDecimalHtml, renderAdvanceFooterRows, renderWidthSpacerRow, getCftIntWidthCh } from './PrintableProformaInvoice';
 import { groupRoundLogsBySpeciesFirst, getRoundLogUnitConfig } from '../utils/roundLogCalculator';
 import { calculateRFT, formatValue, calculateSheetAmount, isCftRftOnlyWood, isTimberRftBilled, isTimberSqftBilled, resolveSheetRateUnit, resolveSheetWidth, getCutLogItemDescription, getCutLogItemSectionHeading, hasWidthGroupTransition } from '../utils/calculator';
@@ -677,100 +677,62 @@ export const ProformaInvoiceModal: React.FC<ProformaInvoiceProps> = ({
 
   if (!isOpen) return null;
 
-  const handleDownloadPdf = () => {
+  const buildModalExportPayload = (): ProformaInvoiceExportData => ({
+    logType: sheet?.logType,
+    roundLogOutputUnit: sheet?.roundLogOutputUnit,
+    roundLogInputUnit: sheet?.roundLogInputUnit,
+    roundLogItems: sheet?.roundLogItems,
+    roundLogSlabRates: sheet?.roundLogSlabRates,
+    invoiceNo,
+    eWayBillNo,
+    invoiceDate,
+    deliveryNote,
+    paymentTerms,
+    refNoAndDate,
+    otherReferences,
+    buyerOrderNo,
+    buyerOrderDate,
+    dispatchDocNo,
+    deliveryNoteDate,
+    dispatchedThrough,
+    destination,
+    billOfLadingNo,
+    motorVehicleNo,
+    termsOfDelivery,
+    consigneeName,
+    consigneePhone,
+    consigneeAddress,
+    consigneeGstin,
+    consigneeState,
+    consigneeStateCode,
+    buyerName,
+    buyerPhone,
+    buyerAddress,
+    buyerGstin,
+    buyerState,
+    buyerStateCode,
+    items: invoiceItems,
+    additionalCharges: sheet?.additionalCharges,
+    discountAmount: discAmount,
+    discountDesc: sheet?.discount?.type === 'percentage' ? `${sheet.discount.value}%` : undefined,
+    gstPercent: sheet?.gstPercent,
+    gstAmount: gstAmount,
+    finalGrandTotal: effectiveTotal,
+    advanceAmount: advanceAmt > 0 ? advanceAmt : undefined
+  });
+
+  const handleDownloadPdf = async () => {
     if (!sheet) return;
     syncLatestUpdate(true);
-    exportSheetToPdf(sheet, businessSettings, {
-      logType: sheet.logType,
-      roundLogOutputUnit: sheet.roundLogOutputUnit,
-      roundLogInputUnit: sheet.roundLogInputUnit,
-      roundLogItems: sheet.roundLogItems,
-      roundLogSlabRates: sheet.roundLogSlabRates,
-      invoiceNo,
-      eWayBillNo,
-      invoiceDate,
-      deliveryNote,
-      paymentTerms,
-      refNoAndDate,
-      otherReferences,
-      buyerOrderNo,
-      buyerOrderDate,
-      dispatchDocNo,
-      deliveryNoteDate,
-      dispatchedThrough,
-      destination,
-      billOfLadingNo,
-      motorVehicleNo,
-      termsOfDelivery,
-      consigneeName,
-      consigneePhone,
-      consigneeAddress,
-      consigneeGstin,
-      consigneeState,
-      consigneeStateCode,
-      buyerName,
-      buyerPhone,
-      buyerAddress,
-      buyerGstin,
-      buyerState,
-      buyerStateCode,
-      items: invoiceItems,
-      additionalCharges: sheet.additionalCharges,
-      discountAmount: discAmount,
-      discountDesc: sheet.discount?.type === 'percentage' ? `${sheet.discount.value}%` : undefined,
-      gstPercent: sheet.gstPercent,
-      gstAmount: gstAmount,
-      finalGrandTotal: effectiveTotal,
-      advanceAmount: advanceAmt > 0 ? advanceAmt : undefined
-    });
+    const { exportSheetToPdf } = await import('../utils/exportPdf');
+    exportSheetToPdf(sheet, businessSettings, buildModalExportPayload());
   };
 
-  const handlePrint = () => {
+  const handlePrint = async () => {
     if (!sheet) return;
     syncLatestUpdate(true);
-    printProformaInvoicePdf(sheet, businessSettings, {
-      logType: sheet.logType,
-      roundLogOutputUnit: sheet.roundLogOutputUnit,
-      roundLogInputUnit: sheet.roundLogInputUnit,
-      roundLogItems: sheet.roundLogItems,
-      roundLogSlabRates: sheet.roundLogSlabRates,
-      invoiceNo,
-      eWayBillNo,
-      invoiceDate,
-      deliveryNote,
-      paymentTerms,
-      refNoAndDate,
-      otherReferences,
-      buyerOrderNo,
-      buyerOrderDate,
-      dispatchDocNo,
-      deliveryNoteDate,
-      dispatchedThrough,
-      destination,
-      billOfLadingNo,
-      motorVehicleNo,
-      termsOfDelivery,
-      consigneeName,
-      consigneePhone,
-      consigneeAddress,
-      consigneeGstin,
-      consigneeState,
-      consigneeStateCode,
-      buyerName,
-      buyerPhone,
-      buyerAddress,
-      buyerGstin,
-      buyerState,
-      buyerStateCode,
-      items: invoiceItems,
-      additionalCharges: sheet.additionalCharges,
-      discountAmount: discAmount,
-      discountDesc: sheet.discount?.type === 'percentage' ? `${sheet.discount.value}%` : undefined,
-      gstPercent: sheet.gstPercent,
-      gstAmount: gstAmount,
-      finalGrandTotal: effectiveTotal,
-      advanceAmount: advanceAmt > 0 ? advanceAmt : undefined
-    });
+    const { printProformaInvoicePdf } = await import('../utils/exportPdf');
+    printProformaInvoicePdf(sheet, businessSettings, buildModalExportPayload());
   };
 
   return createPortal(

@@ -381,32 +381,20 @@ function computeSheetSummaryGrandTotal(source: {
 }
 
 /**
- * Local Storage database fallback implementation
+ * Local Storage database fallback implementation with raw-string parse cache
  */
+let cachedLocalSheetsRaw: string | null = null;
+let cachedLocalSheetsList: MeasurementSheet[] | null = null;
+
+function setCachedLocalSheetsJson(json: string, parsed: MeasurementSheet[]): void {
+  cachedLocalSheetsRaw = json;
+  cachedLocalSheetsList = parsed;
+}
+
 const localDb = {
   getSheets(userId: string, role?: string): MeasurementSheet[] {
     try {
-      const data = localStorage.getItem(LOCAL_SHEETS_KEY);
-      if (!data) return [];
-      let sheets: MeasurementSheet[] = JSON.parse(data);
-
-      // Automatically prune abandoned ghost sheets with 0 timber entries/pieces/cft
-      const validSheets = sheets.filter((s) => {
-        const hasItems = Array.isArray(s.items) && s.items.length > 0;
-        const hasPieces = typeof s.totalPieces === 'number' && s.totalPieces > 0;
-        const hasCft = typeof s.totalCft === 'number' && s.totalCft > 0;
-        return hasItems || hasPieces || hasCft;
-      });
-
-      if (validSheets.length !== sheets.length) {
-        try {
-          localStorage.setItem(LOCAL_SHEETS_KEY, JSON.stringify(validSheets));
-        } catch {
-          // Ignore quota errors while pruning ghost sheets
-        }
-        sheets = validSheets;
-      }
-
+      const sheets = this.getAllRawSheets();
       const enriched = sheets.map((s) => {
         const computedTotal = computeSheetSummaryGrandTotal(s);
         return computedTotal !== undefined && computedTotal !== s.finalGrandTotal
@@ -436,7 +424,7 @@ const localDb = {
 
   saveSheet(sheet: MeasurementSheet): void {
     try {
-      const sheets = this.getAllRawSheets();
+      const sheets = [...this.getAllRawSheets()];
       const existingIndex = sheets.findIndex((s) => s.id === sheet.id);
       if (existingIndex >= 0) {
         sheets[existingIndex] = sheet;
@@ -445,7 +433,9 @@ const localDb = {
       }
 
       try {
-        localStorage.setItem(LOCAL_SHEETS_KEY, JSON.stringify(sheets));
+        const json = JSON.stringify(sheets);
+        localStorage.setItem(LOCAL_SHEETS_KEY, json);
+        setCachedLocalSheetsJson(json, sheets);
         return;
       } catch {
         // Quota exceeded: strip heavy export payloads from older cached sheets first
@@ -455,7 +445,9 @@ const localDb = {
         s.id === sheet.id ? s : { ...s, proformaExportData: undefined, attachedFiles: undefined }
       );
       try {
-        localStorage.setItem(LOCAL_SHEETS_KEY, JSON.stringify(compact));
+        const json = JSON.stringify(compact);
+        localStorage.setItem(LOCAL_SHEETS_KEY, json);
+        setCachedLocalSheetsJson(json, compact);
         return;
       } catch {
         // Still over quota: evict oldest cached entries while keeping the active sheet
@@ -470,7 +462,9 @@ const localDb = {
         others.shift();
         trimmed = [sheet, ...others];
         try {
-          localStorage.setItem(LOCAL_SHEETS_KEY, JSON.stringify(trimmed));
+          const json = JSON.stringify(trimmed);
+          localStorage.setItem(LOCAL_SHEETS_KEY, json);
+          setCachedLocalSheetsJson(json, trimmed);
           return;
         } catch {
           // Continue evicting oldest entries until within localStorage quota
@@ -479,12 +473,13 @@ const localDb = {
 
       // Ultra-last resort if a single sheet's heavy payloads overflow localStorage (cloud save still proceeds)
       try {
-        localStorage.setItem(
-          LOCAL_SHEETS_KEY,
-          JSON.stringify([{ ...sheet, attachedFiles: undefined }])
-        );
+        const minimal = [{ ...sheet, attachedFiles: undefined }];
+        const json = JSON.stringify(minimal);
+        localStorage.setItem(LOCAL_SHEETS_KEY, json);
+        setCachedLocalSheetsJson(json, minimal);
       } catch {
-        // Ignore if still exceeding localStorage quota
+        cachedLocalSheetsRaw = null;
+        cachedLocalSheetsList = null;
       }
     } catch (e) {
       console.warn('Local sheet cache skipped (storage quota):', e);
@@ -495,9 +490,12 @@ const localDb = {
     try {
       const sheets = this.getAllRawSheets();
       const filtered = sheets.filter((s) => s.id !== sheetId);
-      localStorage.setItem(LOCAL_SHEETS_KEY, JSON.stringify(filtered));
+      const json = JSON.stringify(filtered);
+      localStorage.setItem(LOCAL_SHEETS_KEY, json);
+      setCachedLocalSheetsJson(json, filtered);
     } catch {
-      // Ignore storage quota errors during delete
+      cachedLocalSheetsRaw = null;
+      cachedLocalSheetsList = null;
     }
     setPendingSync(sheetId, false);
     return true;
@@ -506,20 +504,43 @@ const localDb = {
   getAllRawSheets(): MeasurementSheet[] {
     try {
       const data = localStorage.getItem(LOCAL_SHEETS_KEY);
-      if (!data) return [];
-      const sheets: MeasurementSheet[] = JSON.parse(data);
-      return sheets
-        .filter((s) => {
-          const hasItems = Array.isArray(s.items) && s.items.length > 0;
-          const hasPieces = typeof s.totalPieces === 'number' && s.totalPieces > 0;
-          const hasCft = typeof s.totalCft === 'number' && s.totalCft > 0;
-          return hasItems || hasPieces || hasCft;
-        })
-        .map((s) => ({
-          ...s,
-          sheetName: normalizeDefaultSheetName(s.sheetName) || s.sheetName
-        }));
+      if (!data) {
+        cachedLocalSheetsRaw = null;
+        cachedLocalSheetsList = null;
+        return [];
+      }
+      if (data === cachedLocalSheetsRaw && cachedLocalSheetsList) {
+        return cachedLocalSheetsList;
+      }
+      const parsed: MeasurementSheet[] = JSON.parse(data);
+      const validSheets = parsed.filter((s) => {
+        const hasItems = Array.isArray(s.items) && s.items.length > 0;
+        const hasPieces = typeof s.totalPieces === 'number' && s.totalPieces > 0;
+        const hasCft = typeof s.totalCft === 'number' && s.totalCft > 0;
+        return hasItems || hasPieces || hasCft;
+      });
+
+      const normalized = validSheets.map((s) => ({
+        ...s,
+        sheetName: normalizeDefaultSheetName(s.sheetName) || s.sheetName
+      }));
+
+      if (validSheets.length !== parsed.length) {
+        try {
+          const prunedJson = JSON.stringify(normalized);
+          localStorage.setItem(LOCAL_SHEETS_KEY, prunedJson);
+          setCachedLocalSheetsJson(prunedJson, normalized);
+          return normalized;
+        } catch {
+          // Ignore quota errors while pruning ghost sheets
+        }
+      }
+
+      setCachedLocalSheetsJson(data, normalized);
+      return normalized;
     } catch {
+      cachedLocalSheetsRaw = null;
+      cachedLocalSheetsList = null;
       return [];
     }
   }

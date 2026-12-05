@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo, lazy, Suspense } from 'react';
 import {
   Search,
   Calendar,
@@ -27,9 +27,12 @@ import { formatCompact, formatValue, formatInvoiceTimestamp, extractWhatsAppDigi
 import { formatIndianCurrency } from '../utils/indianNumberWords';
 import { useAuth } from '../contexts/AuthContext';
 import { ConfirmModal } from '../components/ConfirmModal';
-import { ProformaInvoiceModal } from '../components/ProformaInvoiceModal';
-import { exportSheetToPdf, shareInvoicePdfFile } from '../utils/exportPdf';
 import { PAYMENT_QR_BASE64 } from '../utils/paymentQrBase64';
+import { useIsMobile } from '../utils/mobileViewport';
+
+const ProformaInvoiceModal = lazy(() =>
+  import('../components/ProformaInvoiceModal').then((m) => ({ default: m.ProformaInvoiceModal }))
+);
 import {
   copyImageDataUrlToClipboard,
   dataUrlToFile,
@@ -68,11 +71,13 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
   onUpdateSettings
 }) => {
   const { user } = useAuth();
+  const isMobileViewport = useIsMobile(768);
   const [sheets, setSheets] = useState<MeasurementSheet[]>([]);
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
   const [filterOption, setFilterOption] = useState<'all' | 'confirmed' | 'unconfirmed' | 'today' | 'week' | 'month'>('all');
   const [sortBy, setSortBy] = useState<'newest' | 'oldest' | 'cft_desc' | 'pieces_desc'>('newest');
+  const [visibleLimit, setVisibleLimit] = useState<number>(30);
 
   const [sheetToDelete, setSheetToDelete] = useState<MeasurementSheet | null>(null);
   const [editingSheet, setEditingSheet] = useState<{ id: string; name: string } | null>(null);
@@ -113,6 +118,7 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
     try {
       const full = await loadFullSheet(sheet);
       if (!full) return;
+      const { shareInvoicePdfFile } = await import('../utils/exportPdf');
       const res = await shareInvoicePdfFile(full, businessSettings, full.proformaExportData);
       if (res.status === 'downloaded') {
         setShareNotice(`PDF "${res.filename}" downloaded — you can attach and send it directly.`);
@@ -420,62 +426,68 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
     }
   };
 
-  // Filter sheets
-  const now = new Date();
-  const todayStr = now.toISOString().split('T')[0];
+  const { confirmedCount, pendingCount } = useMemo(() => {
+    let confirmed = 0;
+    for (const s of sheets) {
+      if (s.isConfirmed) confirmed++;
+    }
+    return { confirmedCount: confirmed, pendingCount: sheets.length - confirmed };
+  }, [sheets]);
 
-  const filteredSheets = sheets.filter((sheet) => {
-    // Search filter
+  // Filter & sort sheets (memoized so typing/toggling never re-sorts unnecessarily)
+  const sortedSheets = useMemo(() => {
+    const now = new Date();
+    const todayStr = now.toISOString().split('T')[0];
     const q = searchQuery.toLowerCase();
-    const matchesSearch =
-      sheet.sheetName.toLowerCase().includes(q) ||
-      (sheet.customerName && sheet.customerName.toLowerCase().includes(q)) ||
-      (sheet.createdByName && sheet.createdByName.toLowerCase().includes(q)) ||
-      (sheet.projectName && sheet.projectName.toLowerCase().includes(q)) ||
-      (sheet.referenceNumber && sheet.referenceNumber.toLowerCase().includes(q));
 
-    if (!matchesSearch) return false;
+    const filtered = sheets.filter((sheet) => {
+      if (q) {
+        const matchesSearch =
+          sheet.sheetName.toLowerCase().includes(q) ||
+          (sheet.customerName && sheet.customerName.toLowerCase().includes(q)) ||
+          (sheet.createdByName && sheet.createdByName.toLowerCase().includes(q)) ||
+          (sheet.projectName && sheet.projectName.toLowerCase().includes(q)) ||
+          (sheet.referenceNumber && sheet.referenceNumber.toLowerCase().includes(q));
+        if (!matchesSearch) return false;
+      }
 
-    // Status filter
-    if (filterOption === 'confirmed') {
-      return Boolean(sheet.isConfirmed);
-    }
-    if (filterOption === 'unconfirmed') {
-      return !sheet.isConfirmed;
-    }
+      if (filterOption === 'confirmed') return Boolean(sheet.isConfirmed);
+      if (filterOption === 'unconfirmed') return !sheet.isConfirmed;
 
-    // Date filter
-    if (filterOption === 'today') {
-      return sheet.measurementDate === todayStr;
-    } else if (filterOption === 'week') {
-      const sheetDate = new Date(sheet.measurementDate);
-      const diffDays = (now.getTime() - sheetDate.getTime()) / (1000 * 3600 * 24);
-      return diffDays <= 7;
-    } else if (filterOption === 'month') {
-      const sheetDate = new Date(sheet.measurementDate);
-      const diffDays = (now.getTime() - sheetDate.getTime()) / (1000 * 3600 * 24);
-      return diffDays <= 30;
-    }
+      if (filterOption === 'today') {
+        return sheet.measurementDate === todayStr;
+      } else if (filterOption === 'week') {
+        const diffDays = (now.getTime() - new Date(sheet.measurementDate).getTime()) / (1000 * 3600 * 24);
+        return diffDays <= 7;
+      } else if (filterOption === 'month') {
+        const diffDays = (now.getTime() - new Date(sheet.measurementDate).getTime()) / (1000 * 3600 * 24);
+        return diffDays <= 30;
+      }
 
-    return true;
-  });
+      return true;
+    });
 
-  // Sort sheets
-  const sortedSheets = [...filteredSheets].sort((a, b) => {
-    if (sortBy === 'newest') {
-      return new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime();
-    }
-    if (sortBy === 'oldest') {
-      return new Date(a.updatedAt).getTime() - new Date(b.updatedAt).getTime();
-    }
-    if (sortBy === 'cft_desc') {
-      return (b.totalCft || 0) - (a.totalCft || 0);
-    }
-    if (sortBy === 'pieces_desc') {
-      return (b.totalPieces || 0) - (a.totalPieces || 0);
-    }
-    return 0;
-  });
+    return [...filtered].sort((a, b) => {
+      if (sortBy === 'newest') {
+        return new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime();
+      }
+      if (sortBy === 'oldest') {
+        return new Date(a.updatedAt).getTime() - new Date(b.updatedAt).getTime();
+      }
+      if (sortBy === 'cft_desc') {
+        return (b.totalCft || 0) - (a.totalCft || 0);
+      }
+      if (sortBy === 'pieces_desc') {
+        return (b.totalPieces || 0) - (a.totalPieces || 0);
+      }
+      return 0;
+    });
+  }, [sheets, searchQuery, filterOption, sortBy]);
+
+  const visibleSheets = useMemo(
+    () => (searchQuery.trim() ? sortedSheets : sortedSheets.slice(0, visibleLimit)),
+    [sortedSheets, searchQuery, visibleLimit]
+  );
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
@@ -517,7 +529,10 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
               type="text"
               placeholder="Search by Sheet Name, Customer, Project, or Ref No..."
               value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
+              onChange={(e) => {
+                setSearchQuery(e.target.value);
+                setVisibleLimit(30);
+              }}
               style={{ paddingLeft: '2.25rem', width: '100%' }}
             />
           </div>
@@ -528,7 +543,10 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
               <Filter size={14} color="var(--text-subtle)" />
               <select
                 value={filterOption}
-                onChange={(e) => setFilterOption(e.target.value as any)}
+                onChange={(e) => {
+                  setFilterOption(e.target.value as any);
+                  setVisibleLimit(30);
+                }}
                 style={{ fontSize: '0.88rem', width: '100%' }}
               >
                 <option value="all">All Dates</option>
@@ -544,7 +562,10 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
             <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', flex: 1 }}>
               <select
                 value={sortBy}
-                onChange={(e) => setSortBy(e.target.value as any)}
+                onChange={(e) => {
+                  setSortBy(e.target.value as any);
+                  setVisibleLimit(30);
+                }}
                 style={{ fontSize: '0.88rem', width: '100%' }}
               >
                 <option value="newest">Newest First</option>
@@ -570,7 +591,10 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
               borderColor: filterOption === 'all' ? 'var(--primary-300, #93c5fd)' : 'var(--border-light, #e2e8f0)',
               fontWeight: filterOption === 'all' ? 700 : 500
             }}
-            onClick={() => setFilterOption('all')}
+            onClick={() => {
+              setFilterOption('all');
+              setVisibleLimit(30);
+            }}
           >
             All ({sheets.length})
           </button>
@@ -589,10 +613,13 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
               alignItems: 'center',
               gap: '4px'
             }}
-            onClick={() => setFilterOption(filterOption === 'confirmed' ? 'all' : 'confirmed')}
+            onClick={() => {
+              setFilterOption(filterOption === 'confirmed' ? 'all' : 'confirmed');
+              setVisibleLimit(30);
+            }}
           >
             <CheckSquare size={13} color={filterOption === 'confirmed' ? '#15803d' : 'var(--text-muted)'} />
-            Confirmed ({sheets.filter((s) => s.isConfirmed).length})
+            Confirmed ({confirmedCount})
           </button>
           <button
             type="button"
@@ -609,10 +636,13 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
               alignItems: 'center',
               gap: '4px'
             }}
-            onClick={() => setFilterOption(filterOption === 'unconfirmed' ? 'all' : 'unconfirmed')}
+            onClick={() => {
+              setFilterOption(filterOption === 'unconfirmed' ? 'all' : 'unconfirmed');
+              setVisibleLimit(30);
+            }}
           >
             <Clock size={13} color={filterOption === 'unconfirmed' ? '#b45309' : 'var(--text-muted)'} />
-            Pending ({sheets.filter((s) => !s.isConfirmed).length})
+            Pending ({pendingCount})
           </button>
         </div>
 
@@ -659,6 +689,7 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
           </div>
         ) : (
           <>
+            {!isMobileViewport && (
             <div className="mobile-hide">
               <div className="table-responsive">
             <table className="calc-table">
@@ -677,7 +708,7 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
                 </tr>
               </thead>
               <tbody>
-                {sortedSheets.map((sheet, index) => (
+                {visibleSheets.map((sheet, index) => (
                   <tr key={sheet.id}>
                     <td style={{ textAlign: 'center', color: 'var(--text-subtle)', fontFamily: 'var(--font-mono)' }}>
                       {index + 1}
@@ -851,7 +882,10 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
                           style={uniformTableIconBtnStyle}
                           onClick={async () => {
                             const full = await loadFullSheet(sheet);
-                            if (full) exportSheetToPdf(full, businessSettings);
+                            if (full) {
+                              const { exportSheetToPdf } = await import('../utils/exportPdf');
+                              exportSheetToPdf(full, businessSettings);
+                            }
                           }}
                         >
                           <FileDown size={14} />
@@ -909,12 +943,15 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
             </table>
           </div>
         </div>
+            )}
 
         {/* Mobile Cards View (Fits 100% Mobile Screen, Zero Horizontal Scroll) */}
+        {isMobileViewport && (
         <div className="mobile-show" style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
-          {sortedSheets.map((sheet, index) => (
+          {visibleSheets.map((sheet, index) => (
             <div
               key={sheet.id}
+              className="history-mobile-card"
               style={{
                 backgroundColor: '#fff',
                 border: '1px solid var(--border-medium)',
@@ -1068,7 +1105,10 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
                   style={uniformCardBtnStyle}
                   onClick={async () => {
                     const full = await loadFullSheet(sheet);
-                    if (full) exportSheetToPdf(full, businessSettings);
+                    if (full) {
+                      const { exportSheetToPdf } = await import('../utils/exportPdf');
+                      exportSheetToPdf(full, businessSettings);
+                    }
                   }}
                 >
                   <FileDown size={13} /> PDF
@@ -1125,6 +1165,20 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
             </div>
           ))}
         </div>
+        )}
+
+        {visibleSheets.length < sortedSheets.length && (
+          <div style={{ display: 'flex', justifyContent: 'center', marginTop: '0.9rem' }}>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              style={{ width: isMobileViewport ? '100%' : 'auto', fontWeight: 700 }}
+              onClick={() => setVisibleLimit((prev) => prev + 30)}
+            >
+              Show More ({sortedSheets.length - visibleSheets.length} more)
+            </button>
+          </div>
+        )}
       </>
     )}
       </div>
@@ -1142,13 +1196,15 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
 
       {/* Proforma Invoice Modal */}
       {proformaSheet !== null && (
-        <ProformaInvoiceModal
-          isOpen={proformaSheet !== null}
-          onClose={() => setProformaSheet(null)}
-          sheet={proformaSheet}
-          businessSettings={businessSettings}
-          onUpdateSheet={handleUpdateFromProforma}
-        />
+        <Suspense fallback={null}>
+          <ProformaInvoiceModal
+            isOpen={proformaSheet !== null}
+            onClose={() => setProformaSheet(null)}
+            sheet={proformaSheet}
+            businessSettings={businessSettings}
+            onUpdateSheet={handleUpdateFromProforma}
+          />
+        </Suspense>
       )}
 
       {/* Order Confirmed — Upload / Use Default Scanner & Send Payment Request Modal */}

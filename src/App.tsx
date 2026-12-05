@@ -1,14 +1,7 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, lazy, Suspense } from 'react';
 import { AuthProvider } from './contexts/AuthContext';
 import { Navbar } from './components/Navbar';
-import { CalculatorPage } from './pages/CalculatorPage';
-import { DashboardPage } from './pages/DashboardPage';
-import { HistoryPage } from './pages/HistoryPage';
-import { MeasurementSheetsPage } from './pages/MeasurementSheetsPage';
-import { SettingsPage } from './pages/SettingsPage';
-import { AdminDashboardPage } from './pages/AdminDashboardPage';
 import { AccessRestrictedScreen } from './components/AccessRestrictedScreen';
-import { PublicInvoicePage } from './components/PublicInvoicePage';
 import { visitorService } from './services/visitorService';
 import type { BusinessSettings, MeasurementSheet, AppVisitor } from './types';
 import { dbService } from './services/db';
@@ -18,6 +11,52 @@ import {
   loadBusinessSettings,
   saveBusinessSettings
 } from './utils/businessSettings';
+
+const CalculatorPage = lazy(() =>
+  import('./pages/CalculatorPage').then((m) => ({ default: m.CalculatorPage }))
+);
+const DashboardPage = lazy(() =>
+  import('./pages/DashboardPage').then((m) => ({ default: m.DashboardPage }))
+);
+const HistoryPage = lazy(() =>
+  import('./pages/HistoryPage').then((m) => ({ default: m.HistoryPage }))
+);
+const MeasurementSheetsPage = lazy(() =>
+  import('./pages/MeasurementSheetsPage').then((m) => ({ default: m.MeasurementSheetsPage }))
+);
+const SettingsPage = lazy(() =>
+  import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage }))
+);
+const AdminDashboardPage = lazy(() =>
+  import('./pages/AdminDashboardPage').then((m) => ({ default: m.AdminDashboardPage }))
+);
+const PublicInvoicePage = lazy(() =>
+  import('./components/PublicInvoicePage').then((m) => ({ default: m.PublicInvoicePage }))
+);
+
+const PageLoadingFallback: React.FC<{ label?: string }> = ({ label = 'Loading...' }) => (
+  <div style={{
+    minHeight: '45vh',
+    display: 'flex',
+    flexDirection: 'column',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: '0.65rem',
+    color: 'var(--text-muted, #475569)',
+    fontSize: '0.88rem',
+    fontWeight: 700
+  }}>
+    <div style={{
+      width: '32px',
+      height: '32px',
+      borderRadius: '50%',
+      border: '3px solid rgba(100, 116, 139, 0.2)',
+      borderTopColor: 'var(--primary-800, #1e293b)',
+      animation: 'spin 0.7s linear infinite'
+    }} />
+    <span>{label}</span>
+  </div>
+);
 
 const MainApp: React.FC<{ onNavigateToAdmin?: () => void }> = ({ onNavigateToAdmin }) => {
   const [currentView, setCurrentView] = useState<'dashboard' | 'calculator' | 'history' | 'measurement_sheets' | 'settings'>('calculator');
@@ -72,53 +111,55 @@ const MainApp: React.FC<{ onNavigateToAdmin?: () => void }> = ({ onNavigateToAdm
       />
 
       <main className="main-content">
-        {currentView === 'dashboard' && (
-          <DashboardPage
-            onNewSheet={handleNewSheet}
-            onOpenSheet={handleOpenSheet}
-            onViewAllSheets={() => setCurrentView('history')}
-            businessSettings={settings}
-          />
-        )}
+        <Suspense fallback={<PageLoadingFallback />}>
+          {currentView === 'dashboard' && (
+            <DashboardPage
+              onNewSheet={handleNewSheet}
+              onOpenSheet={handleOpenSheet}
+              onViewAllSheets={() => setCurrentView('history')}
+              businessSettings={settings}
+            />
+          )}
 
-        {currentView === 'calculator' && (
-          <CalculatorPage
-            sheetToEdit={activeSheet}
-            onSaved={(savedSheet) => {
-              setActiveSheet(savedSheet);
-            }}
-            onNewSheet={() => setActiveSheet(null)}
-            businessSettings={settings}
-          />
-        )}
+          {currentView === 'calculator' && (
+            <CalculatorPage
+              sheetToEdit={activeSheet}
+              onSaved={(savedSheet) => {
+                setActiveSheet(savedSheet);
+              }}
+              onNewSheet={() => setActiveSheet(null)}
+              businessSettings={settings}
+            />
+          )}
 
-        {currentView === 'history' && (
-          <HistoryPage
-            onOpenSheet={handleOpenSheet}
-            onNewSheet={handleNewSheet}
-            onSheetUpdated={(updatedSheet) => {
-              setActiveSheet((prev) => (prev?.id === updatedSheet.id ? updatedSheet : prev));
-            }}
-            businessSettings={settings}
-            onUpdateSettings={handleUpdateSettings}
-          />
-        )}
+          {currentView === 'history' && (
+            <HistoryPage
+              onOpenSheet={handleOpenSheet}
+              onNewSheet={handleNewSheet}
+              onSheetUpdated={(updatedSheet) => {
+                setActiveSheet((prev) => (prev?.id === updatedSheet.id ? updatedSheet : prev));
+              }}
+              businessSettings={settings}
+              onUpdateSettings={handleUpdateSettings}
+            />
+          )}
 
-        {currentView === 'measurement_sheets' && (
-          <MeasurementSheetsPage
-            businessSettings={settings}
-            onSheetUpdated={(updatedSheet) => {
-              setActiveSheet((prev) => (prev?.id === updatedSheet.id ? updatedSheet : prev));
-            }}
-          />
-        )}
+          {currentView === 'measurement_sheets' && (
+            <MeasurementSheetsPage
+              businessSettings={settings}
+              onSheetUpdated={(updatedSheet) => {
+                setActiveSheet((prev) => (prev?.id === updatedSheet.id ? updatedSheet : prev));
+              }}
+            />
+          )}
 
-        {currentView === 'settings' && (
-          <SettingsPage
-            settings={settings}
-            onUpdateSettings={handleUpdateSettings}
-          />
-        )}
+          {currentView === 'settings' && (
+            <SettingsPage
+              settings={settings}
+              onUpdateSettings={handleUpdateSettings}
+            />
+          )}
+        </Suspense>
       </main>
 
       {/* Footer */}
@@ -210,9 +251,11 @@ export function App() {
     }
   }, []);
 
+  const [initialBiz] = useState<BusinessSettings>(() => loadBusinessSettings());
+
   useEffect(() => {
-    applyDocumentBranding(loadBusinessSettings());
-  }, []);
+    applyDocumentBranding(initialBiz);
+  }, [initialBiz]);
 
   useEffect(() => {
     if (!isAdminRoute && !publicInvoiceId) {
@@ -222,7 +265,11 @@ export function App() {
 
   // 0. Public Read-Only Shared Invoice PDF Route (from WhatsApp invoice link)
   if (publicInvoiceId) {
-    return <PublicInvoicePage sheetId={publicInvoiceId} businessSettings={loadBusinessSettings()} />;
+    return (
+      <Suspense fallback={<PageLoadingFallback label="Loading..." />}>
+        <PublicInvoicePage sheetId={publicInvoiceId} businessSettings={initialBiz} />
+      </Suspense>
+    );
   }
 
   const handleNavigateToAdmin = () => {
@@ -238,12 +285,15 @@ export function App() {
 
   // 1. Dedicated /admin Route (Password Protected)
   if (isAdminRoute) {
-    return <AdminDashboardPage onBackToApp={handleBackToApp} />;
+    return (
+      <Suspense fallback={<PageLoadingFallback label="Loading Admin..." />}>
+        <AdminDashboardPage onBackToApp={handleBackToApp} />
+      </Suspense>
+    );
   }
 
   // 2. Checking visitor credentials
   if (visitorStatus === 'checking') {
-    const initialBiz = loadBusinessSettings();
     return (
       <div style={{
         minHeight: '100vh',

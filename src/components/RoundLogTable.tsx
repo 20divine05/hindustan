@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { Plus, Trash2, AlertCircle, CornerDownLeft, Sliders } from 'lucide-react';
 import type { RoundLogItem, RoundLogOutputUnit, RoundLogInputUnitType } from '../types';
@@ -12,6 +12,7 @@ import {
 import { formatValue } from '../utils/calculator';
 import { generateId } from '../services/db';
 import { WOOD_SPECIES_OPTIONS } from './MeasurementTable';
+import { useIsMobile, useKeyboardViewportOffsetVar } from '../utils/mobileViewport';
 
 interface RoundLogTableProps {
   items: RoundLogItem[];
@@ -72,37 +73,13 @@ export const RoundLogTable: React.FC<RoundLogTableProps> = ({
   const lengthInputRef = useRef<HTMLInputElement>(null);
   const listBottomRef = useRef<HTMLDivElement>(null);
 
-  // Mobile virtual keyboard & calcy elevation tracking
+  // Mobile virtual keyboard & responsive viewport tracking (no scroll/resize re-renders)
+  const isMobileViewport = useIsMobile(768);
   const [isCalcyFocused, setIsCalcyFocused] = useState<boolean>(false);
-  const [calcyKeyboardOffset, setCalcyKeyboardOffset] = useState<number>(0);
   const calcyRef = useRef<HTMLFormElement>(null);
   const focusTimeoutRef = useRef<any>(null);
 
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-    const vv = window.visualViewport;
-    if (!vv) return;
-
-    const updateViewport = () => {
-      const windowH = window.innerHeight;
-      const visualH = vv.height;
-      const diff = windowH - visualH;
-      if (diff > 80) {
-        setCalcyKeyboardOffset(diff);
-        document.documentElement.style.setProperty('--calcy-keyboard-offset', `${Math.round(diff)}px`);
-      } else {
-        setCalcyKeyboardOffset(0);
-        document.documentElement.style.setProperty('--calcy-keyboard-offset', '0px');
-      }
-    };
-
-    vv.addEventListener('resize', updateViewport);
-    vv.addEventListener('scroll', updateViewport);
-    return () => {
-      vv.removeEventListener('resize', updateViewport);
-      vv.removeEventListener('scroll', updateViewport);
-    };
-  }, []);
+  useKeyboardViewportOffsetVar();
 
   const handleCalcyFocus = () => {
     if (focusTimeoutRef.current) clearTimeout(focusTimeoutRef.current);
@@ -132,7 +109,7 @@ export const RoundLogTable: React.FC<RoundLogTableProps> = ({
   });
 
   // Real-time table totals
-  const totals = calculateRoundLogTotals(items, outputUnit);
+  const totals = useMemo(() => calculateRoundLogTotals(items, outputUnit), [items, outputUnit]);
 
   const activeWoodSpecies = selectedWoodOption.startsWith('Other')
     ? (customWoodType.trim() || 'Custom Wood')
@@ -430,7 +407,6 @@ export const RoundLogTable: React.FC<RoundLogTableProps> = ({
           onFocusCapture={handleCalcyFocus}
           onBlurCapture={handleCalcyBlur}
           className={`quick-add-bar no-print ${isCalcyFocused ? 'is-elevated-keyboard' : ''}`}
-          style={isCalcyFocused && calcyKeyboardOffset > 0 ? { bottom: `${calcyKeyboardOffset}px` } : undefined}
         >
           {isCalcyFocused && (
             <div className="calcy-elevation-header">
@@ -644,7 +620,8 @@ export const RoundLogTable: React.FC<RoundLogTableProps> = ({
         </div>
       )}
 
-      {/* 2. Desktop Spreadsheet Table View */}
+      {/* 2. Desktop Spreadsheet Table View (Rendered only on desktop viewports) */}
+      {!isMobileViewport && (
       <div className="mobile-hide desktop-table-container">
         <div className="tally-table-container">
           <table className="calc-table">
@@ -846,8 +823,10 @@ export const RoundLogTable: React.FC<RoundLogTableProps> = ({
           </table>
         </div>
       </div>
+      )}
 
-      {/* 2. Mobile View: Compact list (Smaller sleek rows, NO "above 60" slab text, with Edit Pencil button) */}
+      {/* 2. Mobile View: Compact list (Rendered only on mobile viewports) */}
+      {isMobileViewport && (
       <div
         className="mobile-show measurement-mobile-list"
         style={{
@@ -1083,6 +1062,7 @@ export const RoundLogTable: React.FC<RoundLogTableProps> = ({
           </>
         )}
       </div>
+      )}
 
       <div ref={listBottomRef} />
 

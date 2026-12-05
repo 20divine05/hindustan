@@ -21,16 +21,7 @@ import type { BusinessSettings, MeasurementSheet, MeasurementSheetAttachment } f
 import { dbService } from '../services/db';
 import { useAuth } from '../contexts/AuthContext';
 import { formatValue } from '../utils/calculator';
-import {
-  printMeasurementSheetPdf,
-  exportMeasurementSheetToPdf,
-  createMeasurementSheetDocWithPages,
-  type MeasurementSheetPdfPageMeta
-} from '../utils/exportPdf';
-import {
-  processMeasurementAttachmentFiles,
-  renderPdfArrayBufferToPreviewImages
-} from '../utils/sheetAttachments';
+import type { MeasurementSheetPdfPageMeta } from '../utils/exportPdf';
 
 interface MeasurementSheetsPageProps {
   businessSettings?: BusinessSettings;
@@ -204,8 +195,10 @@ export const MeasurementSheetsPage: React.FC<MeasurementSheetsPageProps> = ({
       const effectiveTarget: MeasurementSheet =
         pageOrderOverride !== undefined ? { ...target, pageOrder: pageOrderOverride } : target;
       if (action === 'download') {
+        const { exportMeasurementSheetToPdf } = await import('../utils/exportPdf');
         exportMeasurementSheetToPdf(effectiveTarget, businessSettings, effectiveTarget.proformaExportData);
       } else {
+        const { printMeasurementSheetPdf } = await import('../utils/exportPdf');
         printMeasurementSheetPdf(effectiveTarget, businessSettings, effectiveTarget.proformaExportData);
       }
     } finally {
@@ -256,6 +249,7 @@ export const MeasurementSheetsPage: React.FC<MeasurementSheetsPageProps> = ({
       setEditingSheet(null);
 
       if (andPrint) {
+        const { printMeasurementSheetPdf } = await import('../utils/exportPdf');
         printMeasurementSheetPdf(savedSheet, businessSettings, savedSheet.proformaExportData);
       }
     } catch (err) {
@@ -273,6 +267,10 @@ export const MeasurementSheetsPage: React.FC<MeasurementSheetsPageProps> = ({
     setPreviewError(null);
 
     try {
+      const [{ createMeasurementSheetDocWithPages }, { renderPdfArrayBufferToPreviewImages }] = await Promise.all([
+        import('../utils/exportPdf'),
+        import('../utils/sheetAttachments')
+      ]);
       const { doc, pages } = createMeasurementSheetDocWithPages(
         target,
         businessSettings,
@@ -430,6 +428,7 @@ export const MeasurementSheetsPage: React.FC<MeasurementSheetsPageProps> = ({
     setAttachmentNotice(null);
 
     try {
+      const { processMeasurementAttachmentFiles } = await import('../utils/sheetAttachments');
       const processedAttachments = await processMeasurementAttachmentFiles(files);
       if (processedAttachments.length === 0) return;
 
