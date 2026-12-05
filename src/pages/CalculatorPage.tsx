@@ -199,6 +199,7 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
   const [sheetName, setSheetName] = useState<string>(
     normalizeDefaultSheetName(sheetToEdit?.sheetName) || 'K Timber Tally Sheet'
   );
+  const isConfirmedRef = useRef<boolean>(Boolean(sheetToEdit?.isConfirmed));
 
   // Step 1: Order / Voucher Type (Sales vs Purchase)
   const [voucherType, setVoucherType] = useState<'sales' | 'purchase'>(sheetToEdit?.voucherType || 'sales');
@@ -345,6 +346,9 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
         ...sheetMetaRef.current,
         ...sheetToEdit
       };
+      if (sheetToEdit.isConfirmed !== undefined) {
+        isConfirmedRef.current = Boolean(sheetToEdit.isConfirmed);
+      }
     }
   }, [sheetToEdit, sheetId]);
 
@@ -386,6 +390,7 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
       hasProceededPastStep1Ref.current = true;
       setSheetId(sheetToEdit.id);
       setSheetName(normalizeDefaultSheetName(sheetToEdit.sheetName) || 'K Timber Tally Sheet');
+      isConfirmedRef.current = Boolean(sheetToEdit.isConfirmed);
       setVoucherType(sheetToEdit.voucherType || 'sales');
       setCustomerType(sheetToEdit.customerType || 'b2c');
       setCreatedByName(sheetToEdit.createdByName || '');
@@ -1217,6 +1222,7 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
       gstPercent,
       finalGrandTotal: (finalGrandTotal && finalGrandTotal > 0) ? finalGrandTotal : totalBeforeDiscount,
       advanceAmount: advanceAmount > 0 ? advanceAmount : undefined,
+      isConfirmed: isConfirmedRef.current,
       ...(existingMeta
         ? {
             motorVehicleNo: motorVehicleNo || existingMeta.motorVehicleNo,
@@ -1427,6 +1433,7 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
     loadedSheetIdRef.current = newId;
     setSheetId(newId);
     setSheetName('K Timber Tally Sheet');
+    isConfirmedRef.current = false;
     setCustomerType('b2c');
     setCreatedByName('');
     setInvoiceStartedAt(new Date().toISOString());

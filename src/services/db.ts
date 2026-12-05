@@ -880,7 +880,12 @@ export const dbService = {
     sheetData: Partial<MeasurementSheet>,
     userId: string
   ): Promise<{ sheet: MeasurementSheet; error?: string }> {
-    const sanitized = sanitizeAndComputeSheet(sheetData, userId);
+    const existingLocal = sheetData.id ? localDb.getSheetById(sheetData.id) : null;
+    const normalizedInput: Partial<MeasurementSheet> =
+      sheetData.isConfirmed === undefined && existingLocal?.isConfirmed
+        ? { ...sheetData, isConfirmed: true }
+        : sheetData;
+    const sanitized = sanitizeAndComputeSheet(normalizedInput, userId);
 
     return enqueueSheetSave(sanitized.id, async () => {
       const { isConfigured } = getSupabaseCredentials();

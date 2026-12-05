@@ -80,6 +80,7 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
   const [visibleLimit, setVisibleLimit] = useState<number>(30);
 
   const [sheetToDelete, setSheetToDelete] = useState<MeasurementSheet | null>(null);
+  const [sheetToUnconfirm, setSheetToUnconfirm] = useState<MeasurementSheet | null>(null);
   const [editingSheet, setEditingSheet] = useState<{ id: string; name: string } | null>(null);
   const [proformaSheet, setProformaSheet] = useState<MeasurementSheet | null>(null);
   const [sharingId, setSharingId] = useState<string | null>(null);
@@ -173,8 +174,7 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
     setLoading(false);
   };
 
-  const handleToggleConfirmed = async (sheetId: string, currentStatus?: boolean) => {
-    const newStatus = !currentStatus;
+  const applyConfirmedStatus = async (sheetId: string, newStatus: boolean) => {
     const uid = user?.id || 'guest';
     const target = await dbService.getSheetById(sheetId, uid, user?.role || 'admin');
     if (!target) {
@@ -209,6 +209,24 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
         generatingQr: false
       });
     }
+  };
+
+  const handleToggleConfirmed = async (sheetId: string, currentStatus?: boolean) => {
+    if (currentStatus) {
+      const targetSummary = sheets.find((s) => s.id === sheetId);
+      if (targetSummary) {
+        setSheetToUnconfirm(targetSummary);
+      }
+      return;
+    }
+    await applyConfirmedStatus(sheetId, true);
+  };
+
+  const confirmUnconfirmOrder = async () => {
+    if (!sheetToUnconfirm) return;
+    const targetId = sheetToUnconfirm.id;
+    setSheetToUnconfirm(null);
+    await applyConfirmedStatus(targetId, false);
   };
 
   const persistPaymentScannerSnapshot = async (promptState: PaymentConfirmPromptState): Promise<MeasurementSheet> => {
@@ -1192,6 +1210,18 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
         isDestructive={true}
         onConfirm={confirmDelete}
         onCancel={() => setSheetToDelete(null)}
+      />
+
+      {/* Manual Unconfirm Protection Modal */}
+      <ConfirmModal
+        isOpen={Boolean(sheetToUnconfirm)}
+        title="Uncheck Confirmed Status?"
+        message={`"${sheetToUnconfirm?.customerName || sheetToUnconfirm?.sheetName}" (${sheetToUnconfirm?.referenceNumber || 'Order'}) is marked as Confirmed. Once confirmed, it stays locked until you manually uncheck it. Do you want to move it back to Pending?`}
+        confirmLabel="Yes, Uncheck"
+        cancelLabel="Keep Confirmed"
+        isDestructive={false}
+        onConfirm={confirmUnconfirmOrder}
+        onCancel={() => setSheetToUnconfirm(null)}
       />
 
       {/* Proforma Invoice Modal */}
