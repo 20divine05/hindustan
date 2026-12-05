@@ -21,7 +21,7 @@ export type WoodSpeciesCutLog =
 
 export type TeakGrade = '1st' | 'M' | '2nd' | '1st Teak' | 'Medium Teak' | '2nd Teak';
 export type SheetBrand = 'Red Tag' | 'Mine Gold' | 'Magnus';
-export type ReadyBoardSize = '8 × 9' | '8 × 12' | '8 × 18' | '8 × 24' | '8 × 48';
+export type ReadyBoardSize = '8 × 6' | '8 × 9' | '8 × 12' | '8 × 18' | '8 × 24' | '8 × 48';
 
 export interface MeasurementItem {
   id: string;

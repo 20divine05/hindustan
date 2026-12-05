@@ -1,7 +1,7 @@
 import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { Plus, Trash2, Copy, AlertCircle, CornerDownLeft, X, Pencil } from 'lucide-react';
-import type { MeasurementItem } from '../types';
+import type { MeasurementItem, ReadyBoardSize } from '../types';
 import { calculateRFT, calculateRow, calculateSheetAmount, calculateSheetSqft, calculateTotals, formatValue, isCftRftOnlyWood, isRftEligibleWood, isTimberRftBilled, isTimberSqftBilled, normalizeTeakGrade, resolveSheetRateUnit } from '../utils/calculator';
 import { formatIndianCurrency } from '../utils/indianNumberWords';
 import { generateId } from '../services/db';
@@ -24,7 +24,7 @@ export const WOOD_SPECIES_OPTIONS = CUT_LOG_WOOD_OPTIONS;
 
 export const TEAK_GRADES = ['1st', 'M', '2nd'] as const;
 export const SHEET_BRANDS = ['Red Tag', 'Mine Gold', 'Magnus'] as const;
-export const READY_BOARD_SIZES = ['8 × 9', '8 × 12', '8 × 18', '8 × 24', '8 × 48'] as const;
+export const READY_BOARD_SIZES = ['8 × 6', '8 × 9', '8 × 12', '8 × 18', '8 × 24', '8 × 48'] as const;
 
 interface MeasurementTableProps {
   items: MeasurementItem[];
@@ -54,7 +54,7 @@ export const MeasurementTable: React.FC<MeasurementTableProps> = ({
   // Plywood & Ready Board & Teak Grade States
   const [selectedTeakGrade, setSelectedTeakGrade] = useState<'1st' | 'M' | '2nd' | string>('1st');
   const [selectedBrand, setSelectedBrand] = useState<'Red Tag' | 'Mine Gold' | 'Magnus'>('Red Tag');
-  const [selectedReadyBoardSize, setSelectedReadyBoardSize] = useState<'8 × 9' | '8 × 12' | '8 × 18' | '8 × 24' | '8 × 48'>('8 × 9');
+  const [selectedReadyBoardSize, setSelectedReadyBoardSize] = useState<ReadyBoardSize>('8 × 9');
 
   // Modal state for editing price / rate of a row
   const [editPriceRowIndex, setEditPriceRowIndex] = useState<number | null>(null);
