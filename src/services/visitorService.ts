@@ -43,7 +43,7 @@ export async function fetchNetworkInfo(): Promise<NetworkInfo> {
   // Provider 1: ipwho.is (fast, detailed, free)
   try {
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 3500);
+    const timeoutId = setTimeout(() => controller.abort(), 1600);
     const res = await fetch('https://ipwho.is/', { signal: controller.signal });
     clearTimeout(timeoutId);
     if (res.ok) {
@@ -65,7 +65,7 @@ export async function fetchNetworkInfo(): Promise<NetworkInfo> {
   // Provider 2: ipapi.co
   try {
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 3000);
+    const timeoutId = setTimeout(() => controller.abort(), 1500);
     const res = await fetch('https://ipapi.co/json/', { signal: controller.signal });
     clearTimeout(timeoutId);
     if (res.ok) {
@@ -87,7 +87,7 @@ export async function fetchNetworkInfo(): Promise<NetworkInfo> {
   // Provider 3: api.ipify.org (minimal fallback)
   try {
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 2500);
+    const timeoutId = setTimeout(() => controller.abort(), 1400);
     const res = await fetch('https://api.ipify.org?format=json', { signal: controller.signal });
     clearTimeout(timeoutId);
     if (res.ok) {
@@ -216,15 +216,85 @@ export const visitorService = {
    */
   async checkOrRegisterVisitor(): Promise<{ visitor: AppVisitor; isApproved: boolean }> {
     const deviceId = getOrCreateDeviceId();
-    const network = await fetchNetworkInfo();
     const device = getDeviceDetails();
     const nowIso = new Date().toISOString();
 
     const supabase = getSupabase();
     let visitors = getLocalVisitors();
+    let networkPromise: Promise<NetworkInfo> | null = null;
+    const getNetwork = () => {
+      if (!networkPromise) {
+        networkPromise = fetchNetworkInfo();
+      }
+      return networkPromise;
+    };
 
     if (supabase) {
-      // 1. Try querying native app_visitors table
+      // 1. Check existing device_id directly first without waiting for external GeoIP calls
+      try {
+        const { data: deviceRows, error: deviceErr } = await supabase
+          .from('app_visitors')
+          .select('*')
+          .eq('device_id', deviceId)
+          .limit(1);
+
+        if (!deviceErr && deviceRows && deviceRows.length > 0) {
+          const match = deviceRows[0];
+          const resolved: AppVisitor = {
+            id: match.id,
+            deviceId: match.device_id,
+            ipAddress: match.ip_address || '',
+            city: match.city || '',
+            region: match.region || '',
+            country: match.country || '',
+            isp: match.isp || '',
+            deviceType: device.deviceType,
+            browser: device.browser,
+            os: device.os,
+            userAgent: device.userAgent,
+            status: match.status as VisitorStatus,
+            label: match.label || '',
+            firstSeen: match.first_seen || match.created_at || nowIso,
+            lastSeen: nowIso,
+            createdAt: match.created_at || nowIso,
+            updatedAt: nowIso
+          };
+
+          const localFiltered = visitors.filter(v => v.id !== resolved.id && v.deviceId !== resolved.deviceId);
+          saveLocalVisitors([resolved, ...localFiltered]);
+
+          // Sync fresh IP + last_seen in background so startup never blocks
+          void (async () => {
+            try {
+              const net = await getNetwork();
+              await supabase
+                .from('app_visitors')
+                .update({
+                  ip_address: (net.ip && net.ip !== 'Unknown IP') ? net.ip : match.ip_address,
+                  city: net.city || match.city,
+                  region: net.region || match.region,
+                  isp: net.isp || match.isp,
+                  device_type: device.deviceType,
+                  browser: device.browser,
+                  os: device.os,
+                  last_seen: nowIso,
+                  updated_at: nowIso
+                })
+                .eq('id', match.id);
+            } catch {
+              // Ignore non-critical background telemetry error
+            }
+          })();
+
+          return { visitor: resolved, isApproved: resolved.status === 'approved' };
+        }
+      } catch (err) {
+        console.warn('Fast device_id visitor check notice:', err);
+      }
+
+      // Start GeoIP lookup only for unrecognized devices (by IP match or new registration)
+      const network = await getNetwork();
+
       try {
         const { data: remoteData, error } = await supabase
           .from('app_visitors')
@@ -251,7 +321,7 @@ export const visitorService = {
               updated_at: nowIso
             };
 
-            await supabase
+            void supabase
               .from('app_visitors')
               .update(updated)
               .eq('id', match.id);
@@ -344,6 +414,8 @@ export const visitorService = {
         visitors = remoteVisitors;
       }
     }
+
+    const network = await getNetwork();
 
     // Process with fallback list
     let existing = visitors.find(v => v.deviceId === deviceId || (network.ip !== 'Unknown IP' && v.ipAddress === network.ip));
