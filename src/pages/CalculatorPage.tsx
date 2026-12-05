@@ -70,6 +70,7 @@ import { fetchGstinDetails } from '../services/gstinService';
 interface CalculatorPageProps {
   sheetToEdit?: MeasurementSheet | null;
   onSaved?: (sheet: MeasurementSheet) => void;
+  onNewSheet?: () => void;
   businessSettings?: BusinessSettings;
 }
 
@@ -180,6 +181,7 @@ const CALC_STEP_ORDER: CalcWorkflowStep[] = [1, 2, 'created_by', 3, 4, 5, 6, 7, 
 export const CalculatorPage: React.FC<CalculatorPageProps> = ({
   sheetToEdit,
   onSaved,
+  onNewSheet,
   businessSettings
 }) => {
   const { user } = useAuth();
@@ -1370,7 +1372,16 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
 
   // Create new clean sheet
   const handleNewCleanSheet = () => {
+    const pending = pendingSavePayloadRef.current;
     pendingSavePayloadRef.current = null;
+    if (pending) {
+      try {
+        const sanitized = sanitizeAndComputeSheet(pending.sheet, pending.userId);
+        void dbService.saveSheet(sanitized, pending.userId);
+      } catch (err) {
+        console.warn('Pre-reset flush save notice:', err);
+      }
+    }
     sheetMetaRef.current = null;
     isSheetPersistedRef.current = false;
     hasProceededPastStep1Ref.current = false;
@@ -1387,6 +1398,7 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
     setCustomerGstin('');
     setCustomerState('');
     setCustomerStateCode('');
+    setGstSearchNotice(null);
     setDestination('Karnataka');
     setConsigneeName('');
     setConsigneePhone('');
@@ -1396,12 +1408,20 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
     setConsigneeStateCode('');
     setConsigneeState('Karnataka');
     setIsShipToTouched(false);
+    setShipToGstNotice(null);
+    setShipToCopyNotice(null);
     setProjectName('');
     const newRef = `REF-${Math.floor(100000 + Math.random() * 900000)}`;
     setReferenceNumber(newRef);
     setInvoiceNo(newRef.replace('REF-', ''));
+    setEWayBillNo('');
     setMeasurementDate(new Date().toISOString().split('T')[0]);
     setInvoiceDate(formatToInvoiceDate());
+    setPaymentTerms('IMMEDIATE PAYMENT');
+    setBuyerOrderNo('');
+    setBuyerOrderDate('');
+    setMotorVehicleNo('');
+    setTermsOfDelivery('TRANSPORTATION EXTRA\nAPPLICABLE GST EXTRA');
     setNotes('');
     setItems([]);
     setLogType('cut');
@@ -1413,8 +1433,10 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
     setCarpentryCharges(0);
     setTransportationCharges(0);
     setPlaningCharges(0);
+    setPlaningRatePerCft(0);
     setSawingCharges(0);
     setOtherCharges(0);
+    setOtherChargesLabel('Other Charges');
     setDiscountValue(0);
     setDiscountMode('target_payable');
     setTargetPayableAmount('');
@@ -1424,10 +1446,18 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
     setGstPercent(0);
     setAdvanceAmount(0);
     setVoucherType('sales');
+    setWhatsAppPhoneInput('');
+    setWhatsAppRedirectInfo(null);
+    setIsProformaModalOpen(false);
+    setErrorMessage(null);
     setCurrentStep(1);
     setSaveStatus('saved');
     dbService.clearDraft();
     setIsActionsModalOpen(false);
+    onNewSheet?.();
+    if (typeof window !== 'undefined') {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
   };
 
   // Export handlers
@@ -4987,7 +5017,7 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
                 </button>
               </div>
 
-              {/* Full Proforma Modal trigger & Direct Share Options */}
+              {/* Full Proforma Modal trigger, Direct Share & New Sheet Options */}
               <div style={{ marginTop: '0.55rem', display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
                 <button
                   type="button"
@@ -5008,6 +5038,24 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
                     <Share2 size={14} /> Attach Raw PDF File via Phone Share Menu
                   </button>
                 )}
+
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={handleNewCleanSheet}
+                  style={{
+                    width: '100%',
+                    justifyContent: 'center',
+                    fontWeight: 800,
+                    padding: '0.7rem 1rem',
+                    fontSize: '0.96rem',
+                    minHeight: '46px',
+                    borderRadius: '10px',
+                    marginTop: '0.1rem'
+                  }}
+                >
+                  <FilePlus size={18} /> New Sheet
+                </button>
               </div>
 
               {whatsAppRedirectInfo && (

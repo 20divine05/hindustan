@@ -87,6 +87,7 @@ const MainApp: React.FC<{ onNavigateToAdmin?: () => void }> = ({ onNavigateToAdm
             onSaved={(savedSheet) => {
               setActiveSheet(savedSheet);
             }}
+            onNewSheet={() => setActiveSheet(null)}
             businessSettings={settings}
           />
         )}
