@@ -11,6 +11,13 @@ import {
   loadBusinessSettings,
   saveBusinessSettings
 } from './utils/businessSettings';
+import {
+  loadActiveView,
+  saveActiveView,
+  saveCalcSession,
+  clearAllCalculatorSession,
+  type AppNavView
+} from './utils/sessionDraft';
 
 const CalculatorPage = lazy(() =>
   import('./pages/CalculatorPage').then((m) => ({ default: m.CalculatorPage }))
@@ -59,8 +66,12 @@ const PageLoadingFallback: React.FC<{ label?: string }> = ({ label = 'Loading...
 );
 
 const MainApp: React.FC<{ onNavigateToAdmin?: () => void }> = ({ onNavigateToAdmin }) => {
-  const [currentView, setCurrentView] = useState<'dashboard' | 'calculator' | 'history' | 'measurement_sheets' | 'settings'>('calculator');
+  const [currentView, setCurrentView] = useState<AppNavView>(() => loadActiveView() || 'calculator');
   const [activeSheet, setActiveSheet] = useState<MeasurementSheet | null>(null);
+
+  useEffect(() => {
+    saveActiveView(currentView);
+  }, [currentView]);
 
   // Business settings state
   const [settings, setSettings] = useState<BusinessSettings>(() => loadBusinessSettings());
@@ -79,10 +90,21 @@ const MainApp: React.FC<{ onNavigateToAdmin?: () => void }> = ({ onNavigateToAdm
     const draft = dbService.loadDraft();
     if (draft?.items?.some((it) => it.woodType === 'Teak Wood Batten' || it.woodType === 'Pine Plank')) {
       dbService.clearDraft();
+      clearAllCalculatorSession();
     }
   }, []);
 
   const handleOpenSheet = (sheet: MeasurementSheet) => {
+    dbService.saveDraft(sheet);
+    clearAllCalculatorSession();
+    saveCalcSession({
+      sheetId: sheet.id,
+      currentStep: 6,
+      roundLogStage: 'entry',
+      hasProceededPastStep1: true,
+      isSheetPersisted: true,
+      scrollY: 0
+    });
     setActiveSheet(sheet);
     setCurrentView('calculator');
     if (typeof window !== 'undefined') {
@@ -91,6 +113,8 @@ const MainApp: React.FC<{ onNavigateToAdmin?: () => void }> = ({ onNavigateToAdm
   };
 
   const handleNewSheet = () => {
+    dbService.clearDraft();
+    clearAllCalculatorSession();
     setActiveSheet(null);
     setCurrentView('calculator');
   };

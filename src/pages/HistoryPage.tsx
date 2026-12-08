@@ -29,6 +29,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { ConfirmModal } from '../components/ConfirmModal';
 import { PAYMENT_QR_BASE64 } from '../utils/paymentQrBase64';
 import { useIsMobile } from '../utils/mobileViewport';
+import { loadHistoryFilterDraft, saveHistoryFilterDraft } from '../utils/sessionDraft';
 
 const ProformaInvoiceModal = lazy(() =>
   import('../components/ProformaInvoiceModal').then((m) => ({ default: m.ProformaInvoiceModal }))
@@ -72,12 +73,21 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
 }) => {
   const { user } = useAuth();
   const isMobileViewport = useIsMobile(768);
+  const [initialFilters] = useState(() => loadHistoryFilterDraft());
   const [sheets, setSheets] = useState<MeasurementSheet[]>([]);
   const [loading, setLoading] = useState(true);
-  const [searchQuery, setSearchQuery] = useState('');
-  const [filterOption, setFilterOption] = useState<'all' | 'confirmed' | 'unconfirmed' | 'today' | 'week' | 'month'>('all');
-  const [sortBy, setSortBy] = useState<'newest' | 'oldest' | 'cft_desc' | 'pieces_desc'>('newest');
-  const [visibleLimit, setVisibleLimit] = useState<number>(30);
+  const [searchQuery, setSearchQuery] = useState(() => initialFilters?.searchQuery || '');
+  const [filterOption, setFilterOption] = useState<'all' | 'confirmed' | 'unconfirmed' | 'today' | 'week' | 'month'>(
+    () => initialFilters?.filterOption || 'all'
+  );
+  const [sortBy, setSortBy] = useState<'newest' | 'oldest' | 'cft_desc' | 'pieces_desc'>(
+    () => initialFilters?.sortBy || 'newest'
+  );
+  const [visibleLimit, setVisibleLimit] = useState<number>(() => initialFilters?.visibleLimit || 30);
+
+  useEffect(() => {
+    saveHistoryFilterDraft({ searchQuery, filterOption, sortBy, visibleLimit });
+  }, [searchQuery, filterOption, sortBy, visibleLimit]);
 
   const [sheetToDelete, setSheetToDelete] = useState<MeasurementSheet | null>(null);
   const [sheetToUnconfirm, setSheetToUnconfirm] = useState<MeasurementSheet | null>(null);

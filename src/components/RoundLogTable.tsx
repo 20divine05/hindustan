@@ -13,8 +13,10 @@ import { formatValue } from '../utils/calculator';
 import { generateId } from '../services/db';
 import { WOOD_SPECIES_OPTIONS } from './MeasurementTable';
 import { useIsMobile, useKeyboardViewportOffsetVar } from '../utils/mobileViewport';
+import { attachPageHideFlush, loadRoundQuickDraft, saveRoundQuickDraft } from '../utils/sessionDraft';
 
 interface RoundLogTableProps {
+  sheetId?: string;
   items: RoundLogItem[];
   onChange: (items: RoundLogItem[]) => void;
   outputUnit: RoundLogOutputUnit;
@@ -26,6 +28,7 @@ interface RoundLogTableProps {
 }
 
 export const RoundLogTable: React.FC<RoundLogTableProps> = ({
+  sheetId,
   items,
   onChange,
   outputUnit,
@@ -35,6 +38,7 @@ export const RoundLogTable: React.FC<RoundLogTableProps> = ({
   customerName,
   onNewSheet
 }) => {
+  const [initialQuickDraft] = useState(() => loadRoundQuickDraft(sheetId));
   const [activeInputUnit, setActiveInputUnit] = useState<RoundLogInputUnitType>(inputUnit);
 
   useEffect(() => {
@@ -46,9 +50,9 @@ export const RoundLogTable: React.FC<RoundLogTableProps> = ({
   const isFtIn = activeInputUnit === 'girth_ft_length_ft';
 
   // Quick Add Input State - ONLY measurements (PCS removed as each log is 1 piece)
-  const [quickGirth, setQuickGirth] = useState<string>(''); // G (FT) or G (IN/M/CM)
-  const [quickGirthInPart, setQuickGirthInPart] = useState<string>(''); // G (IN) when ft+in
-  const [quickLength, setQuickLength] = useState<string>('');
+  const [quickGirth, setQuickGirth] = useState<string>(() => initialQuickDraft?.quickGirth || ''); // G (FT) or G (IN/M/CM)
+  const [quickGirthInPart, setQuickGirthInPart] = useState<string>(() => initialQuickDraft?.quickGirthInPart || ''); // G (IN) when ft+in
+  const [quickLength, setQuickLength] = useState<string>(() => initialQuickDraft?.quickLength || '');
 
   // Unit switcher modal
   const [isUnitModalOpen, setIsUnitModalOpen] = useState<boolean>(false);
@@ -64,9 +68,32 @@ export const RoundLogTable: React.FC<RoundLogTableProps> = ({
     };
   }, [isUnitModalOpen]);
 
-  const [selectedWoodOption, setSelectedWoodOption] = useState<string>('Silver Wood');
-  const [customWoodType, setCustomWoodType] = useState<string>('');
+  const [selectedWoodOption, setSelectedWoodOption] = useState<string>(() => initialQuickDraft?.selectedWoodOption || 'Silver Wood');
+  const [customWoodType, setCustomWoodType] = useState<string>(() => initialQuickDraft?.customWoodType || '');
   const [quickError, setQuickError] = useState<string | null>(null);
+
+  const flushQuickDraftRef = useRef<() => void>(() => {});
+  flushQuickDraftRef.current = () => {
+    saveRoundQuickDraft({
+      sheetId,
+      quickGirth,
+      quickGirthInPart,
+      quickLength,
+      selectedWoodOption,
+      customWoodType
+    });
+  };
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      flushQuickDraftRef.current();
+    }, 160);
+    return () => clearTimeout(timer);
+  }, [sheetId, quickGirth, quickGirthInPart, quickLength, selectedWoodOption, customWoodType]);
+
+  useEffect(() => {
+    return attachPageHideFlush(() => flushQuickDraftRef.current());
+  }, []);
 
   const girthInputRef = useRef<HTMLInputElement>(null);
   const girthInPartInputRef = useRef<HTMLInputElement>(null);

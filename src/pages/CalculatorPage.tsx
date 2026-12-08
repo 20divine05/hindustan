@@ -71,6 +71,13 @@ import { resolveBusinessSettings } from '../utils/businessSettings';
 import { dbService, generateId, normalizeDefaultSheetName, sanitizeAndComputeSheet } from '../services/db';
 import { useAuth } from '../contexts/AuthContext';
 import { fetchGstinDetails } from '../services/gstinService';
+import {
+  attachPageHideFlush,
+  clearAllCalculatorSession,
+  loadCalcSession,
+  saveCalcSession,
+  type CalculatorSessionState
+} from '../utils/sessionDraft';
 
 interface CalculatorPageProps {
   sheetToEdit?: MeasurementSheet | null;
@@ -191,120 +198,171 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
 }) => {
   const { user } = useAuth();
 
-  // Linear Workflow State (opening an existing saved sheet lands directly in Calculator Step 6)
-  const [currentStep, setCurrentStep] = useState<CalcWorkflowStep>(() => (sheetToEdit ? 6 : 1));
+  // Resolve initial sheet + UI step/session once so accidental page refreshes restore exact progress
+  const [initialSeed] = useState<{
+    sheet: Partial<MeasurementSheet> | null;
+    session: CalculatorSessionState | null;
+    isRestoredFromDraft: boolean;
+  }>(() => {
+    const savedSession = loadCalcSession();
+    if (sheetToEdit) {
+      const matchedSession = savedSession && savedSession.sheetId === sheetToEdit.id ? savedSession : null;
+      return {
+        sheet: sheetToEdit,
+        session: matchedSession,
+        isRestoredFromDraft: false
+      };
+    }
+    const draft = dbService.loadDraft();
+    const hasLegacyDemo = draft?.items?.some(
+      (it) => it.woodType === 'Teak Wood Batten' || it.woodType === 'Pine Plank'
+    );
+    const validDraft = draft && !hasLegacyDemo ? draft : null;
+    const matchedSession = validDraft && savedSession && savedSession.sheetId === validDraft.id ? savedSession : null;
+    return {
+      sheet: validDraft,
+      session: matchedSession,
+      isRestoredFromDraft: Boolean(validDraft)
+    };
+  });
+  const seedSheet = initialSeed.sheet;
+  const seedSession = initialSeed.session;
+
+  // Linear Workflow State (opening an existing saved sheet lands in Step 6 unless restored from active refresh session)
+  const [currentStep, setCurrentStep] = useState<CalcWorkflowStep>(() => {
+    if (seedSession?.currentStep) return seedSession.currentStep;
+    return sheetToEdit ? 6 : 1;
+  });
 
   // Sheet Metadata State
-  const [sheetId, setSheetId] = useState<string>(sheetToEdit?.id || generateId());
+  const [sheetId, setSheetId] = useState<string>(seedSheet?.id || seedSession?.sheetId || generateId());
   const [sheetName, setSheetName] = useState<string>(
-    normalizeDefaultSheetName(sheetToEdit?.sheetName) || 'K Timber Tally Sheet'
+    normalizeDefaultSheetName(seedSheet?.sheetName) || 'K Timber Tally Sheet'
   );
-  const isConfirmedRef = useRef<boolean>(Boolean(sheetToEdit?.isConfirmed));
+  const isConfirmedRef = useRef<boolean>(Boolean(seedSheet?.isConfirmed));
 
   // Step 1: Order / Voucher Type (Sales vs Purchase)
-  const [voucherType, setVoucherType] = useState<'sales' | 'purchase'>(sheetToEdit?.voucherType || 'sales');
+  const [voucherType, setVoucherType] = useState<'sales' | 'purchase'>(seedSheet?.voucherType || 'sales');
 
   // Step 2: Customer Type & Creator Tracking (internal office tracking, excluded from invoice)
-  const [customerType, setCustomerType] = useState<'b2b' | 'b2c'>(sheetToEdit?.customerType || 'b2c');
-  const [createdByName, setCreatedByName] = useState<string>(sheetToEdit?.createdByName || '');
+  const [customerType, setCustomerType] = useState<'b2b' | 'b2c'>(seedSheet?.customerType || 'b2c');
+  const [createdByName, setCreatedByName] = useState<string>(seedSheet?.createdByName || '');
   const [invoiceStartedAt, setInvoiceStartedAt] = useState<string>(
-    () => sheetToEdit?.invoiceStartedAt || sheetToEdit?.createdAt || new Date().toISOString()
+    () => seedSheet?.invoiceStartedAt || seedSheet?.createdAt || new Date().toISOString()
   );
-  const [customerName, setCustomerName] = useState<string>(sheetToEdit?.customerName || '');
-  const [customerPhone, setCustomerPhone] = useState<string>(sheetToEdit?.customerPhone || '');
-  const [customerAddress, setCustomerAddress] = useState<string>(sheetToEdit?.customerAddress || '');
-  const [customerGstin, setCustomerGstin] = useState<string>(sheetToEdit?.customerGstin || '');
-  const [customerState, setCustomerState] = useState<string>(sheetToEdit?.customerState || '');
-  const [customerStateCode, setCustomerStateCode] = useState<string>(sheetToEdit?.customerStateCode || '');
-  const [projectName, setProjectName] = useState<string>(sheetToEdit?.projectName || '');
+  const [customerName, setCustomerName] = useState<string>(seedSheet?.customerName || '');
+  const [customerPhone, setCustomerPhone] = useState<string>(seedSheet?.customerPhone || '');
+  const [customerAddress, setCustomerAddress] = useState<string>(seedSheet?.customerAddress || '');
+  const [customerGstin, setCustomerGstin] = useState<string>(seedSheet?.customerGstin || '');
+  const [customerState, setCustomerState] = useState<string>(seedSheet?.customerState || '');
+  const [customerStateCode, setCustomerStateCode] = useState<string>(seedSheet?.customerStateCode || '');
+  const [projectName, setProjectName] = useState<string>(seedSheet?.projectName || '');
   const [referenceNumber, setReferenceNumber] = useState<string>(
-    sheetToEdit?.referenceNumber || `REF-${Math.floor(100000 + Math.random() * 900000)}`
+    seedSheet?.referenceNumber || `REF-${Math.floor(100000 + Math.random() * 900000)}`
   );
   const [measurementDate, setMeasurementDate] = useState<string>(
-    sheetToEdit?.measurementDate || new Date().toISOString().split('T')[0]
+    seedSheet?.measurementDate || new Date().toISOString().split('T')[0]
   );
-  const [notes, setNotes] = useState<string>(sheetToEdit?.notes || '');
+  const [notes, setNotes] = useState<string>(seedSheet?.notes || '');
   const [isGstSearching, setIsGstSearching] = useState(false);
   const [gstSearchNotice, setGstSearchNotice] = useState<string | null>(null);
 
   // Step 4: Consignee (Ship to) Details
-  const [consigneeName, setConsigneeName] = useState<string>(sheetToEdit?.consigneeName || '');
-  const [consigneePhone, setConsigneePhone] = useState<string>(sheetToEdit?.consigneePhone || '');
-  const [consigneeAddress, setConsigneeAddress] = useState<string>(sheetToEdit?.consigneeAddress || '');
-  const [consigneeGstin, setConsigneeGstin] = useState<string>(sheetToEdit?.consigneeGstin || '');
-  const [consigneeDistrict, setConsigneeDistrict] = useState<string>(sheetToEdit?.consigneeDistrict || '');
-  const [consigneeStateCode, setConsigneeStateCode] = useState<string>(sheetToEdit?.consigneeStateCode || '');
-  const [consigneeState, setConsigneeState] = useState<string>(sheetToEdit?.consigneeState || '');
-  const [, setIsShipToTouched] = useState<boolean>(Boolean(sheetToEdit?.consigneeName));
+  const [consigneeName, setConsigneeName] = useState<string>(seedSheet?.consigneeName || '');
+  const [consigneePhone, setConsigneePhone] = useState<string>(seedSheet?.consigneePhone || '');
+  const [consigneeAddress, setConsigneeAddress] = useState<string>(seedSheet?.consigneeAddress || '');
+  const [consigneeGstin, setConsigneeGstin] = useState<string>(seedSheet?.consigneeGstin || '');
+  const [consigneeDistrict, setConsigneeDistrict] = useState<string>(seedSheet?.consigneeDistrict || '');
+  const [consigneeStateCode, setConsigneeStateCode] = useState<string>(seedSheet?.consigneeStateCode || '');
+  const [consigneeState, setConsigneeState] = useState<string>(seedSheet?.consigneeState || '');
+  const [, setIsShipToTouched] = useState<boolean>(Boolean(seedSheet?.consigneeName));
   const [isShipToGstSearching, setIsShipToGstSearching] = useState<boolean>(false);
   const [shipToGstNotice, setShipToGstNotice] = useState<string | null>(null);
   const [shipToCopyNotice, setShipToCopyNotice] = useState<string | null>(null);
 
   // Step 2: Timber Items & Rate
   const [items, setItems] = useState<MeasurementItem[]>(
-    sheetToEdit?.items && sheetToEdit.items.length > 0 ? sortTimberEntries(sheetToEdit.items) : []
+    seedSheet?.items && seedSheet.items.length > 0 ? sortTimberEntries(seedSheet.items) : []
   );
   const [ratePerCft] = useState<number>(businessSettings?.ratePerCft || 1200);
 
   // Round Log Flow State
-  const [logType, setLogType] = useState<LogType>(sheetToEdit?.logType || 'cut');
-  const [roundLogOutputUnit, setRoundLogOutputUnit] = useState<RoundLogOutputUnit>(sheetToEdit?.roundLogOutputUnit || 'CFT');
-  const [roundLogInputUnit, setRoundLogInputUnit] = useState<RoundLogInputUnitType>(sheetToEdit?.roundLogInputUnit || 'girth_in_length_ft');
-  const [roundLogItems, setRoundLogItems] = useState<RoundLogItem[]>(sheetToEdit?.roundLogItems || []);
-  const [roundLogStage, setRoundLogStage] = useState<'entry' | 'sorting' | 'pricing'>('entry');
-  const [roundLogSlabRates, setRoundLogSlabRates] = useState<Record<string, number>>(sheetToEdit?.roundLogSlabRates || {});
+  const [logType, setLogType] = useState<LogType>(seedSheet?.logType || 'cut');
+  const [roundLogOutputUnit, setRoundLogOutputUnit] = useState<RoundLogOutputUnit>(seedSheet?.roundLogOutputUnit || 'CFT');
+  const [roundLogInputUnit, setRoundLogInputUnit] = useState<RoundLogInputUnitType>(seedSheet?.roundLogInputUnit || 'girth_in_length_ft');
+  const [roundLogItems, setRoundLogItems] = useState<RoundLogItem[]>(seedSheet?.roundLogItems || []);
+  const [roundLogStage, setRoundLogStage] = useState<'entry' | 'sorting' | 'pricing'>(seedSession?.roundLogStage || 'entry');
+  const [roundLogSlabRates, setRoundLogSlabRates] = useState<Record<string, number>>(seedSheet?.roundLogSlabRates || {});
 
   // Step 3: Additional Charges State
   const [carpentryCharges, setCarpentryCharges] = useState<number>(
-    (sheetToEdit?.additionalCharges?.carpentry || 0) + (sheetToEdit?.additionalCharges?.sawing || 0)
+    (seedSheet?.additionalCharges?.carpentry || 0) + (seedSheet?.additionalCharges?.sawing || 0)
   );
-  const [transportationCharges, setTransportationCharges] = useState<number>(sheetToEdit?.additionalCharges?.transportation || 0);
-  const [planingCharges, setPlaningCharges] = useState<number>(sheetToEdit?.additionalCharges?.planing || 0);
-  const [planingRatePerCft, setPlaningRatePerCft] = useState<number>(sheetToEdit?.additionalCharges?.planingRatePerCft || 0);
+  const [transportationCharges, setTransportationCharges] = useState<number>(seedSheet?.additionalCharges?.transportation || 0);
+  const [planingCharges, setPlaningCharges] = useState<number>(seedSheet?.additionalCharges?.planing || 0);
+  const [planingRatePerCft, setPlaningRatePerCft] = useState<number>(seedSheet?.additionalCharges?.planingRatePerCft || 0);
   const [sawingCharges, setSawingCharges] = useState<number>(0);
-  const [otherCharges, setOtherCharges] = useState<number>(sheetToEdit?.additionalCharges?.other || 0);
-  const [otherChargesLabel, setOtherChargesLabel] = useState<string>(sheetToEdit?.additionalCharges?.otherLabel || 'Other Charges');
+  const [otherCharges, setOtherCharges] = useState<number>(seedSheet?.additionalCharges?.other || 0);
+  const [otherChargesLabel, setOtherChargesLabel] = useState<string>(seedSheet?.additionalCharges?.otherLabel || 'Other Charges');
 
   // Step 4: Discount & GST State (with Custom Taxable Base & Custom GST Rate)
-  const [discountType, setDiscountType] = useState<'rupees' | 'percentage'>(sheetToEdit?.discount?.type || 'rupees');
-  const [discountValue, setDiscountValue] = useState<number>(sheetToEdit?.discount?.value || 0);
+  const [discountType, setDiscountType] = useState<'rupees' | 'percentage'>(seedSheet?.discount?.type || 'rupees');
+  const [discountValue, setDiscountValue] = useState<number>(seedSheet?.discount?.value || 0);
   const [discountMode, setDiscountMode] = useState<'target_payable' | 'rupees' | 'percentage'>(() => {
-    if (sheetToEdit?.discount?.type === 'percentage') return 'percentage';
+    if (seedSession?.discountMode) return seedSession.discountMode;
+    if (seedSheet?.discount?.type === 'percentage') return 'percentage';
     return 'target_payable';
   });
   const [targetPayableAmount, setTargetPayableAmount] = useState<string>(() => {
-    if (sheetToEdit?.discount?.type !== 'percentage' && sheetToEdit?.discount?.amount && sheetToEdit.discount.amount > 0 && sheetToEdit.finalGrandTotal) {
-      return String(sheetToEdit.finalGrandTotal);
+    if (seedSession?.targetPayableAmount !== undefined) return seedSession.targetPayableAmount;
+    if (seedSheet?.discount?.type !== 'percentage' && seedSheet?.discount?.amount && seedSheet.discount.amount > 0 && seedSheet.finalGrandTotal) {
+      return String(seedSheet.finalGrandTotal);
     }
     return '';
   });
 
   const [customGstTaxableAmount, setCustomGstTaxableAmount] = useState<number>(
-    sheetToEdit?.customGstTaxableAmount || 0
+    seedSheet?.customGstTaxableAmount || 0
   );
 
-  const [gstPercent, setGstPercent] = useState<number>(sheetToEdit?.gstPercent !== undefined ? sheetToEdit.gstPercent : 0);
-  const [advanceAmount, setAdvanceAmount] = useState<number>(sheetToEdit?.advanceAmount || 0);
+  const [gstPercent, setGstPercent] = useState<number>(seedSheet?.gstPercent !== undefined ? seedSheet.gstPercent : 0);
+  const [advanceAmount, setAdvanceAmount] = useState<number>(seedSheet?.advanceAmount || 0);
   const [isCustomGstRate, setIsCustomGstRate] = useState<boolean>(
-    sheetToEdit?.gstPercent !== undefined && ![0, 5, 12, 18, 28].includes(sheetToEdit.gstPercent)
+    seedSheet?.gstPercent !== undefined && ![0, 5, 12, 18, 28].includes(seedSheet.gstPercent)
   );
 
   // Invoice & Dispatch editable fields for Final Invoice
   const [invoiceNo, setInvoiceNo] = useState<string>(
-    sheetToEdit?.referenceNumber ? sheetToEdit.referenceNumber.replace('REF-', '') : `${Math.floor(100000 + Math.random() * 900000)}`
+    seedSession?.invoiceNo ||
+    seedSheet?.proformaExportData?.invoiceNo ||
+    (seedSheet?.referenceNumber ? seedSheet.referenceNumber.replace('REF-', '') : `${Math.floor(100000 + Math.random() * 900000)}`)
   );
-  const [eWayBillNo, setEWayBillNo] = useState<string>('');
+  const [eWayBillNo, setEWayBillNo] = useState<string>(
+    seedSession?.eWayBillNo || seedSheet?.proformaExportData?.eWayBillNo || ''
+  );
   const [invoiceDate, setInvoiceDate] = useState<string>(
-    formatToInvoiceDate(sheetToEdit?.measurementDate || new Date().toISOString().split('T')[0])
+    seedSession?.invoiceDate ||
+    seedSheet?.proformaExportData?.invoiceDate ||
+    formatToInvoiceDate(seedSheet?.measurementDate || new Date().toISOString().split('T')[0])
   );
-  const [paymentTerms, setPaymentTerms] = useState<string>('IMMEDIATE PAYMENT');
-  const [buyerOrderNo, setBuyerOrderNo] = useState<string>('');
-  const [buyerOrderDate, setBuyerOrderDate] = useState<string>('');
+  const [paymentTerms, setPaymentTerms] = useState<string>(
+    seedSheet?.paymentTerms || seedSheet?.proformaExportData?.paymentTerms || 'IMMEDIATE PAYMENT'
+  );
+  const [buyerOrderNo, setBuyerOrderNo] = useState<string>(
+    seedSheet?.buyerOrderNo || seedSheet?.proformaExportData?.buyerOrderNo || ''
+  );
+  const [buyerOrderDate, setBuyerOrderDate] = useState<string>(
+    seedSheet?.buyerOrderDate || seedSheet?.proformaExportData?.buyerOrderDate || ''
+  );
   const [destination, setDestination] = useState<string>(
-    sheetToEdit?.destination || 'Karnataka'
+    seedSheet?.destination || 'Karnataka'
   );
-  const [motorVehicleNo, setMotorVehicleNo] = useState<string>('');
-  const [termsOfDelivery, setTermsOfDelivery] = useState<string>('TRANSPORTATION EXTRA\nAPPLICABLE GST EXTRA');
+  const [motorVehicleNo, setMotorVehicleNo] = useState<string>(
+    seedSheet?.motorVehicleNo || seedSheet?.proformaExportData?.motorVehicleNo || ''
+  );
+  const [termsOfDelivery, setTermsOfDelivery] = useState<string>(
+    seedSheet?.termsOfDelivery || seedSheet?.proformaExportData?.termsOfDelivery || 'TRANSPORTATION EXTRA\nAPPLICABLE GST EXTRA'
+  );
 
   // Customer Autocomplete Suggestions State
   const [customerSuggestions, setCustomerSuggestions] = useState<SavedCustomer[]>([]);
@@ -334,7 +392,7 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
   const isInitialMount = useRef(true);
   // Track the ID of the sheet currently loaded in state so auto-save/onSaved never overwrites active user selections
   const loadedSheetIdRef = useRef<string | null>(sheetId);
-  const sheetMetaRef = useRef<Partial<MeasurementSheet> | null>(sheetToEdit || null);
+  const sheetMetaRef = useRef<Partial<MeasurementSheet> | null>(seedSheet || null);
   const pendingDraftFlushRef = useRef<(() => void) | null>(null);
   const pendingSavePayloadRef = useRef<{ build: () => Partial<MeasurementSheet>; userId: string } | null>(null);
   const onSavedRef = useRef(onSaved);
@@ -377,15 +435,36 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
   }, []);
 
   // Persistence gating:
-  // Existing sheets being edited are already persisted.
-  // New sheets are ONLY saved into permanent saved_sheets once the user enters details and moves to the next section (step > 1), or adds items, or clicks manual save.
-  const isSheetPersistedRef = useRef<boolean>(!!sheetToEdit);
-  const hasProceededPastStep1Ref = useRef<boolean>(!!sheetToEdit);
+  // Existing sheets being edited or restored past Step 1 are persisted.
+  // Brand new sheets are ONLY saved into permanent saved_sheets once the user proceeds past Step 1 or adds items or clicks manual save.
+  const isSheetPersistedRef = useRef<boolean>(
+    Boolean(
+      sheetToEdit ||
+      seedSession?.isSheetPersisted ||
+      (seedSheet?.items && seedSheet.items.length > 0) ||
+      (seedSheet?.roundLogItems && seedSheet.roundLogItems.length > 0)
+    )
+  );
+  const hasProceededPastStep1Ref = useRef<boolean>(
+    Boolean(sheetToEdit || seedSession?.hasProceededPastStep1 || (seedSession?.currentStep && seedSession.currentStep !== 1))
+  );
+
+  // Restore exact vertical scroll offset when reloading a restored Calculator session
+  useEffect(() => {
+    if (!initialSeed.isRestoredFromDraft || !seedSession?.scrollY || seedSession.scrollY <= 0) return;
+    if (typeof window === 'undefined') return;
+    const targetY = seedSession.scrollY;
+    const rafId = window.requestAnimationFrame(() => {
+      window.scrollTo({ top: targetY, behavior: 'auto' });
+    });
+    return () => window.cancelAnimationFrame(rafId);
+  }, [initialSeed, seedSession]);
 
   // Sync state ONLY when a DIFFERENT sheet is passed to edit (e.g. from Dashboard or History)
   useEffect(() => {
     if (sheetToEdit && sheetToEdit.id !== loadedSheetIdRef.current) {
       loadedSheetIdRef.current = sheetToEdit.id;
+      sheetMetaRef.current = sheetToEdit;
       isSheetPersistedRef.current = true;
       hasProceededPastStep1Ref.current = true;
       setSheetId(sheetToEdit.id);
@@ -434,8 +513,21 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
       setIsCustomGstRate(isCustomRate);
       setGstPercent(sheetToEdit.gstPercent !== undefined ? sheetToEdit.gstPercent : 0);
       setAdvanceAmount(sheetToEdit.advanceAmount || 0);
-      setInvoiceNo(sheetToEdit.referenceNumber ? sheetToEdit.referenceNumber.replace('REF-', '') : '8');
-      setInvoiceDate(formatToInvoiceDate(sheetToEdit.measurementDate));
+      setInvoiceNo(
+        sheetToEdit.proformaExportData?.invoiceNo ||
+        (sheetToEdit.referenceNumber ? sheetToEdit.referenceNumber.replace('REF-', '') : '8')
+      );
+      setEWayBillNo(sheetToEdit.proformaExportData?.eWayBillNo || '');
+      setInvoiceDate(sheetToEdit.proformaExportData?.invoiceDate || formatToInvoiceDate(sheetToEdit.measurementDate));
+      setPaymentTerms(sheetToEdit.paymentTerms || sheetToEdit.proformaExportData?.paymentTerms || 'IMMEDIATE PAYMENT');
+      setBuyerOrderNo(sheetToEdit.buyerOrderNo || sheetToEdit.proformaExportData?.buyerOrderNo || '');
+      setBuyerOrderDate(sheetToEdit.buyerOrderDate || sheetToEdit.proformaExportData?.buyerOrderDate || '');
+      setMotorVehicleNo(sheetToEdit.motorVehicleNo || sheetToEdit.proformaExportData?.motorVehicleNo || '');
+      setTermsOfDelivery(
+        sheetToEdit.termsOfDelivery ||
+        sheetToEdit.proformaExportData?.termsOfDelivery ||
+        'TRANSPORTATION EXTRA\nAPPLICABLE GST EXTRA'
+      );
       setDestination(sheetToEdit.destination || 'Karnataka');
       setConsigneeName(sheetToEdit.consigneeName || '');
       setConsigneePhone(sheetToEdit.consigneePhone || '');
@@ -453,6 +545,15 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
       setRoundLogStage('entry');
       setCurrentStep(6);
       setSaveStatus('saved');
+      dbService.saveDraft(sheetToEdit);
+      saveCalcSession({
+        sheetId: sheetToEdit.id,
+        currentStep: 6,
+        roundLogStage: 'entry',
+        hasProceededPastStep1: true,
+        isSheetPersisted: true,
+        scrollY: 0
+      });
     }
   }, [sheetToEdit]);
 
@@ -1160,10 +1261,13 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
           consigneeStateCode: consigneeStateCode || customerStateCode || '29',
           destination: resolvedDestination,
           invoiceNo: liveInvoiceNo,
+          eWayBillNo,
           invoiceDate: liveInvoiceDate,
           motorVehicleNo: motorVehicleNo || existingMeta.proformaExportData.motorVehicleNo || existingMeta.motorVehicleNo || '',
           termsOfDelivery: termsOfDelivery || existingMeta.proformaExportData.termsOfDelivery,
           paymentTerms: paymentTerms || existingMeta.proformaExportData.paymentTerms,
+          buyerOrderNo: buyerOrderNo || existingMeta.proformaExportData.buyerOrderNo || '',
+          buyerOrderDate: buyerOrderDate || existingMeta.proformaExportData.buyerOrderDate || '',
           logType,
           roundLogOutputUnit,
           roundLogInputUnit,
@@ -1171,7 +1275,11 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
           roundLogSlabRates,
           items: undefined
         }
-      : undefined;
+      : {
+          eWayBillNo,
+          invoiceNo: liveInvoiceNo,
+          invoiceDate: liveInvoiceDate
+        };
 
     return {
       id: sheetId,
@@ -1194,6 +1302,11 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
       consigneeDistrict,
       consigneeState: resolvedConsigneeState,
       consigneeStateCode,
+      motorVehicleNo: motorVehicleNo || existingMeta?.motorVehicleNo || '',
+      paymentTerms: paymentTerms || existingMeta?.paymentTerms || 'IMMEDIATE PAYMENT',
+      buyerOrderNo: buyerOrderNo || existingMeta?.buyerOrderNo || '',
+      buyerOrderDate: buyerOrderDate || existingMeta?.buyerOrderDate || '',
+      termsOfDelivery: termsOfDelivery || existingMeta?.termsOfDelivery || 'TRANSPORTATION EXTRA\nAPPLICABLE GST EXTRA',
       projectName,
       referenceNumber,
       measurementDate,
@@ -1223,14 +1336,13 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
       finalGrandTotal: (finalGrandTotal && finalGrandTotal > 0) ? finalGrandTotal : totalBeforeDiscount,
       advanceAmount: advanceAmount > 0 ? advanceAmount : undefined,
       isConfirmed: isConfirmedRef.current,
+      proformaExportData: syncedExportData,
       ...(existingMeta
         ? {
-            motorVehicleNo: motorVehicleNo || existingMeta.motorVehicleNo,
             gstNumber: existingMeta.gstNumber,
             billOfEntryNo: existingMeta.billOfEntryNo,
             boeDate: existingMeta.boeDate,
             containerNo: existingMeta.containerNo,
-            proformaExportData: syncedExportData,
             attachedFiles: existingMeta.attachedFiles,
             pageOrder: existingMeta.pageOrder
           }
@@ -1366,21 +1478,93 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
     gstPercent,
     finalGrandTotal,
     advanceAmount,
+    invoiceNo,
+    eWayBillNo,
+    invoiceDate,
+    paymentTerms,
+    buyerOrderNo,
+    buyerOrderDate,
+    motorVehicleNo,
+    termsOfDelivery,
     sheetId,
     user?.id
   ]);
 
-  // Unsaved changes browser prompt warning
+  // Persist current Calculator step/stage/session UI immediately so accidental page refreshes stay right where left off
+  const persistCurrentCalcSession = (includeScroll = false) => {
+    saveCalcSession({
+      sheetId,
+      currentStep,
+      roundLogStage,
+      invoiceNo,
+      eWayBillNo,
+      invoiceDate,
+      discountMode,
+      targetPayableAmount,
+      hasProceededPastStep1: hasProceededPastStep1Ref.current,
+      isSheetPersisted: isSheetPersistedRef.current,
+      scrollY: includeScroll && typeof window !== 'undefined' ? Math.round(window.scrollY) : 0
+    });
+  };
+  const persistSessionRef = useRef<() => void>(() => {});
+  persistSessionRef.current = () => persistCurrentCalcSession(true);
+
   useEffect(() => {
-    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
-      if (saveStatus === 'saving') {
-        e.preventDefault();
-        e.returnValue = '';
+    saveCalcSession({
+      sheetId,
+      currentStep,
+      roundLogStage,
+      invoiceNo,
+      eWayBillNo,
+      invoiceDate,
+      discountMode,
+      targetPayableAmount,
+      hasProceededPastStep1: hasProceededPastStep1Ref.current,
+      isSheetPersisted: isSheetPersistedRef.current,
+      scrollY: typeof window !== 'undefined' ? Math.round(window.scrollY) : 0
+    });
+  }, [
+    sheetId,
+    currentStep,
+    roundLogStage,
+    invoiceNo,
+    eWayBillNo,
+    invoiceDate,
+    discountMode,
+    targetPayableAmount
+  ]);
+
+  // Flush draft + active step + scroll synchronously on browser refresh, backgrounding, or mobile pull-to-refresh
+  useEffect(() => {
+    const flushAllForReload = () => {
+      try {
+        persistSessionRef.current();
+      } catch {
+        // Ignore session storage errors on page hide
+      }
+      const flushDraft = pendingDraftFlushRef.current;
+      if (flushDraft) {
+        pendingDraftFlushRef.current = null;
+        try {
+          flushDraft();
+        } catch {
+          // Ignore draft storage errors on page hide
+        }
+      }
+      const pending = pendingSavePayloadRef.current;
+      if (pending) {
+        try {
+          const sanitized = sanitizeAndComputeSheet(pending.build(), pending.userId);
+          dbService.saveDraft(sanitized);
+          void dbService.saveSheet(sanitized, pending.userId);
+        } catch {
+          // Ignore cloud flush errors during page unload
+        }
       }
     };
-    window.addEventListener('beforeunload', handleBeforeUnload);
-    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
-  }, [saveStatus]);
+
+    return attachPageHideFlush(flushAllForReload);
+  }, []);
 
   // Save to database
   const handleSave = async () => {
@@ -1398,7 +1582,8 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
 
     setSaveStatus(result.error ? 'error' : 'saved');
     setErrorMessage(result.error || null);
-    dbService.clearDraft();
+    dbService.saveDraft(result.sheet);
+    persistCurrentCalcSession(true);
     loadedSheetIdRef.current = result.sheet.id;
     if (onSaved) {
       onSaved(result.sheet);
@@ -1498,6 +1683,7 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
     setCurrentStep(1);
     setSaveStatus('saved');
     dbService.clearDraft();
+    clearAllCalculatorSession();
     setIsActionsModalOpen(false);
     onNewSheet?.();
     if (typeof window !== 'undefined') {
@@ -3220,6 +3406,8 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
           logType === 'round' ? (
             roundLogStage === 'entry' ? (
               <RoundLogTable
+                key={sheetId}
+                sheetId={sheetId}
                 items={roundLogItems}
                 outputUnit={roundLogOutputUnit}
                 inputUnit={roundLogInputUnit}
@@ -3325,6 +3513,8 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
 
                 {/* Measurement Table with Wood Species Dropdown & Rapid Row Entry */}
                 <MeasurementTable
+                  key={sheetId}
+                  sheetId={sheetId}
                   items={items}
                   onChange={(newItems) => setItems(newItems)}
                   sqftConvention={businessSettings?.sqftFormulaType}

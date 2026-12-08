@@ -6,6 +6,7 @@ import { calculateRFT, calculateRow, calculateSheetAmount, calculateSheetSqft, c
 import { formatIndianCurrency } from '../utils/indianNumberWords';
 import { generateId } from '../services/db';
 import { useIsMobile, useKeyboardViewportOffsetVar } from '../utils/mobileViewport';
+import { attachPageHideFlush, loadCutQuickDraft, saveCutQuickDraft } from '../utils/sessionDraft';
 
 export const CUT_LOG_WOOD_OPTIONS = [
   'Silver Wood',
@@ -27,6 +28,7 @@ export const SHEET_BRANDS = ['Red Tag', 'Mine Gold', 'Magnus'] as const;
 export const READY_BOARD_SIZES = ['8 × 6', '8 × 9', '8 × 12', '8 × 18', '8 × 24', '8 × 48'] as const;
 
 interface MeasurementTableProps {
+  sheetId?: string;
   items: MeasurementItem[];
   onChange: (items: MeasurementItem[]) => void;
   sqftConvention?: 'standard_1face' | 'surface_area_2face';
@@ -34,27 +36,30 @@ interface MeasurementTableProps {
 }
 
 export const MeasurementTable: React.FC<MeasurementTableProps> = ({
+  sheetId,
   items,
   onChange,
   sqftConvention = 'standard_1face',
   defaultRate = 1200
 }) => {
-  // Quick Add Input State
-  const [quickLength, setQuickLength] = useState<string>('');
-  const [quickWidth, setQuickWidth] = useState<string>('');
-  const [quickThickness, setQuickThickness] = useState<string>('');
-  const [quickPieces, setQuickPieces] = useState<string>('');
-  const [quickRate, setQuickRate] = useState<string>('');
-  const [quickRateUnit, setQuickRateUnit] = useState<'CFT' | 'SQFT' | 'RFT'>('RFT');
-  const [quickSheetRateUnit, setQuickSheetRateUnit] = useState<'SQFT' | 'PCS'>('PCS');
-  const [quickRateCft, setQuickRateCft] = useState<string>('');
-  const [quickRateSqft, setQuickRateSqft] = useState<string>('');
-  const [quickRateRft, setQuickRateRft] = useState<string>('');
+  const [initialQuickDraft] = useState(() => loadCutQuickDraft(sheetId));
+
+  // Quick Add Input State (restored across page refresh)
+  const [quickLength, setQuickLength] = useState<string>(() => initialQuickDraft?.quickLength || '');
+  const [quickWidth, setQuickWidth] = useState<string>(() => initialQuickDraft?.quickWidth || '');
+  const [quickThickness, setQuickThickness] = useState<string>(() => initialQuickDraft?.quickThickness || '');
+  const [quickPieces, setQuickPieces] = useState<string>(() => initialQuickDraft?.quickPieces || '');
+  const [quickRate, setQuickRate] = useState<string>(() => initialQuickDraft?.quickRate || '');
+  const [quickRateUnit, setQuickRateUnit] = useState<'CFT' | 'SQFT' | 'RFT'>(() => initialQuickDraft?.quickRateUnit || 'RFT');
+  const [quickSheetRateUnit, setQuickSheetRateUnit] = useState<'SQFT' | 'PCS'>(() => initialQuickDraft?.quickSheetRateUnit || 'PCS');
+  const [quickRateCft, setQuickRateCft] = useState<string>(() => initialQuickDraft?.quickRateCft || '');
+  const [quickRateSqft, setQuickRateSqft] = useState<string>(() => initialQuickDraft?.quickRateSqft || '');
+  const [quickRateRft, setQuickRateRft] = useState<string>(() => initialQuickDraft?.quickRateRft || '');
 
   // Plywood & Ready Board & Teak Grade States
-  const [selectedTeakGrade, setSelectedTeakGrade] = useState<'1st' | 'M' | '2nd' | string>('1st');
-  const [selectedBrand, setSelectedBrand] = useState<'Red Tag' | 'Mine Gold' | 'Magnus'>('Red Tag');
-  const [selectedReadyBoardSize, setSelectedReadyBoardSize] = useState<ReadyBoardSize>('8 × 9');
+  const [selectedTeakGrade, setSelectedTeakGrade] = useState<'1st' | 'M' | '2nd' | string>(() => initialQuickDraft?.selectedTeakGrade || '1st');
+  const [selectedBrand, setSelectedBrand] = useState<'Red Tag' | 'Mine Gold' | 'Magnus'>(() => initialQuickDraft?.selectedBrand || 'Red Tag');
+  const [selectedReadyBoardSize, setSelectedReadyBoardSize] = useState<ReadyBoardSize>(() => initialQuickDraft?.selectedReadyBoardSize || '8 × 9');
 
   // Modal state for editing price / rate of a row
   const [editPriceRowIndex, setEditPriceRowIndex] = useState<number | null>(null);
@@ -73,9 +78,59 @@ export const MeasurementTable: React.FC<MeasurementTableProps> = ({
     };
   }, [editPriceRowIndex]);
 
-  const [selectedWoodOption, setSelectedWoodOption] = useState<string>('Silver Wood');
-  const [customWoodType, setCustomWoodType] = useState<string>('');
+  const [selectedWoodOption, setSelectedWoodOption] = useState<string>(() => initialQuickDraft?.selectedWoodOption || 'Silver Wood');
+  const [customWoodType, setCustomWoodType] = useState<string>(() => initialQuickDraft?.customWoodType || '');
   const [quickError, setQuickError] = useState<string | null>(null);
+
+  const flushQuickDraftRef = useRef<() => void>(() => {});
+  flushQuickDraftRef.current = () => {
+    saveCutQuickDraft({
+      sheetId,
+      selectedWoodOption,
+      customWoodType,
+      selectedTeakGrade,
+      selectedBrand,
+      selectedReadyBoardSize,
+      quickLength,
+      quickWidth,
+      quickThickness,
+      quickPieces,
+      quickRate,
+      quickRateUnit,
+      quickSheetRateUnit,
+      quickRateCft,
+      quickRateSqft,
+      quickRateRft
+    });
+  };
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      flushQuickDraftRef.current();
+    }, 160);
+    return () => clearTimeout(timer);
+  }, [
+    sheetId,
+    selectedWoodOption,
+    customWoodType,
+    selectedTeakGrade,
+    selectedBrand,
+    selectedReadyBoardSize,
+    quickLength,
+    quickWidth,
+    quickThickness,
+    quickPieces,
+    quickRate,
+    quickRateUnit,
+    quickSheetRateUnit,
+    quickRateCft,
+    quickRateSqft,
+    quickRateRft
+  ]);
+
+  useEffect(() => {
+    return attachPageHideFlush(() => flushQuickDraftRef.current());
+  }, []);
 
   const lengthInputRef = useRef<HTMLInputElement>(null);
   const widthInputRef = useRef<HTMLInputElement>(null);
