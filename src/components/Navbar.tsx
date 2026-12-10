@@ -9,7 +9,8 @@ import {
   ChevronDown,
   SlidersHorizontal,
   ShieldCheck,
-  Printer
+  Printer,
+  BarChart3
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { SupabaseConfigModal } from './SupabaseConfigModal';
@@ -17,7 +18,7 @@ import type { BusinessSettings } from '../types';
 import { resolveBusinessSettings } from '../utils/businessSettings';
 import { normalizeDefaultSheetName } from '../services/db';
 
-export type NavView = 'dashboard' | 'calculator' | 'history' | 'measurement_sheets' | 'settings';
+export type NavView = 'dashboard' | 'calculator' | 'history' | 'measurement_sheets' | 'analytics' | 'settings';
 
 interface NavbarProps {
   currentView: NavView;
@@ -155,12 +156,14 @@ export const Navbar: React.FC<NavbarProps> = ({
                   {currentView === 'calculator' && <Calculator size={14} color="var(--primary-700)" />}
                   {currentView === 'history' && <FileSpreadsheet size={14} color="var(--primary-700)" />}
                   {currentView === 'measurement_sheets' && <Printer size={14} color="var(--primary-700)" />}
+                  {currentView === 'analytics' && <BarChart3 size={14} color="var(--primary-700)" />}
                   {currentView === 'settings' && <Settings size={14} color="var(--primary-700)" />}
                   <span>
                     {currentView === 'dashboard' && 'Dashboard'}
                     {currentView === 'calculator' && 'Calculator'}
                     {currentView === 'history' && 'Saved'}
                     {currentView === 'measurement_sheets' && 'Measurement'}
+                    {currentView === 'analytics' && 'Analytics'}
                     {currentView === 'settings' && 'Settings'}
                   </span>
                   <ChevronDown size={13} color="var(--text-muted)" />
@@ -243,6 +246,18 @@ export const Navbar: React.FC<NavbarProps> = ({
                       }}
                     >
                       <Printer size={16} /> Measurement Sheet
+                    </button>
+
+                    <button
+                      type="button"
+                      className={`btn btn-sm ${currentView === 'analytics' ? 'btn-primary' : 'btn-ghost'}`}
+                      style={{ justifyContent: 'flex-start', gap: '0.5rem', fontSize: '0.82rem', padding: '0.4rem 0.6rem' }}
+                      onClick={() => {
+                        onNavigate('analytics');
+                        setIsMobileNavMenuOpen(false);
+                      }}
+                    >
+                      <BarChart3 size={16} /> Analytics
                     </button>
 
                     <button
@@ -336,6 +351,14 @@ export const Navbar: React.FC<NavbarProps> = ({
               onClick={() => onNavigate('measurement_sheets')}
             >
               <Printer size={16} /> Measurement Sheet
+            </button>
+
+            <button
+              type="button"
+              className={`btn btn-sm ${currentView === 'analytics' ? 'btn-primary' : 'btn-ghost'}`}
+              onClick={() => onNavigate('analytics')}
+            >
+              <BarChart3 size={16} /> Analytics
             </button>
 
             <button

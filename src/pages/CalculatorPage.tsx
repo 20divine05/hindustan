@@ -1339,6 +1339,9 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
       proformaExportData: syncedExportData,
       ...(existingMeta
         ? {
+            paidAmount: existingMeta.paidAmount,
+            paymentUpdatedAt: existingMeta.paymentUpdatedAt,
+            paymentNote: existingMeta.paymentNote,
             gstNumber: existingMeta.gstNumber,
             billOfEntryNo: existingMeta.billOfEntryNo,
             boeDate: existingMeta.boeDate,

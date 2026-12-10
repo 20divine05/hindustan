@@ -171,6 +171,9 @@ export interface MeasurementSheet {
   isConfirmed?: boolean;
   finalGrandTotal?: number;
   advanceAmount?: number;
+  paidAmount?: number;
+  paymentUpdatedAt?: string;
+  paymentNote?: string;
   proformaExportData?: Record<string, any>;
   attachedFiles?: MeasurementSheetAttachment[];
   pageOrder?: string[];

@@ -1,6 +1,6 @@
 import type { ReadyBoardSize, SheetBrand } from '../types';
 
-export type AppNavView = 'dashboard' | 'calculator' | 'history' | 'measurement_sheets' | 'settings';
+export type AppNavView = 'dashboard' | 'calculator' | 'history' | 'measurement_sheets' | 'analytics' | 'settings';
 
 export type CalcStepValue = 1 | 2 | 'created_by' | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15;
 
@@ -64,6 +64,7 @@ const VALID_VIEWS: ReadonlySet<string> = new Set([
   'calculator',
   'history',
   'measurement_sheets',
+  'analytics',
   'settings'
 ]);
 

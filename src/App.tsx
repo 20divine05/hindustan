@@ -31,6 +31,9 @@ const HistoryPage = lazy(() =>
 const MeasurementSheetsPage = lazy(() =>
   import('./pages/MeasurementSheetsPage').then((m) => ({ default: m.MeasurementSheetsPage }))
 );
+const AnalyticsPage = lazy(() =>
+  import('./pages/AnalyticsPage').then((m) => ({ default: m.AnalyticsPage }))
+);
 const SettingsPage = lazy(() =>
   import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage }))
 );
@@ -174,6 +177,16 @@ const MainApp: React.FC<{ onNavigateToAdmin?: () => void }> = ({ onNavigateToAdm
               onSheetUpdated={(updatedSheet) => {
                 setActiveSheet((prev) => (prev?.id === updatedSheet.id ? updatedSheet : prev));
               }}
+            />
+          )}
+
+          {currentView === 'analytics' && (
+            <AnalyticsPage
+              onOpenSheet={handleOpenSheet}
+              onSheetUpdated={(updatedSheet) => {
+                setActiveSheet((prev) => (prev?.id === updatedSheet.id ? updatedSheet : prev));
+              }}
+              businessSettings={settings}
             />
           )}
 

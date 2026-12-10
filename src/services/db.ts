@@ -322,6 +322,17 @@ export function sanitizeAndComputeSheet(
         : (typeof sheet.advanceAmount === 'string' && sheet.advanceAmount !== '' ? parseFloat(sheet.advanceAmount) : 0);
       return !isNaN(parsedAdv) && parsedAdv > 0 ? Math.round(parsedAdv * 100) / 100 : undefined;
     })(),
+    paidAmount: (() => {
+      if (sheet.paidAmount === undefined || sheet.paidAmount === null || (sheet.paidAmount as unknown) === '') {
+        return undefined;
+      }
+      const parsedPaid = typeof sheet.paidAmount === 'number'
+        ? sheet.paidAmount
+        : parseFloat(String(sheet.paidAmount));
+      return !isNaN(parsedPaid) && parsedPaid >= 0 ? Math.round(parsedPaid * 100) / 100 : undefined;
+    })(),
+    paymentUpdatedAt: sheet.paymentUpdatedAt?.trim() || undefined,
+    paymentNote: sheet.paymentNote?.trim() || undefined,
     proformaExportData: sheet.proformaExportData,
     attachedFiles: sanitizeAttachedFiles(sheet.attachedFiles),
     pageOrder: sanitizePageOrder(sheet.pageOrder),
@@ -647,11 +658,19 @@ export const dbService = {
             consigneeState: meta?.consigneeState || '',
             consigneeStateCode: meta?.consigneeStateCode || '',
             logType: meta?.logType || 'cut',
+            roundLogOutputUnit: meta?.roundLogOutputUnit || localCandidate?.roundLogOutputUnit,
+            roundLogInputUnit: meta?.roundLogInputUnit || localCandidate?.roundLogInputUnit,
+            roundLogItems: Array.isArray(meta?.roundLogItems) ? meta.roundLogItems : localCandidate?.roundLogItems,
+            roundLogSlabRates: meta?.roundLogSlabRates || localCandidate?.roundLogSlabRates,
             projectName: row.project_name || '',
             referenceNumber: row.reference_number || '',
             measurementDate: row.measurement_date,
             notes: cleanNotes,
-            items: [],
+            items: Array.isArray(meta?.backupItems) ? meta.backupItems : (localCandidate?.items || []),
+            additionalCharges: meta?.additionalCharges ?? localCandidate?.additionalCharges,
+            discount: meta?.discount ?? localCandidate?.discount,
+            customGstTaxableAmount: meta?.customGstTaxableAmount ?? localCandidate?.customGstTaxableAmount,
+            gstPercent: meta?.gstPercent !== undefined ? meta.gstPercent : localCandidate?.gstPercent,
             isConfirmed,
             motorVehicleNo,
             gstNumber,
@@ -659,6 +678,10 @@ export const dbService = {
             boeDate,
             containerNo,
             finalGrandTotal,
+            advanceAmount: meta?.advanceAmount !== undefined ? meta.advanceAmount : localCandidate?.advanceAmount,
+            paidAmount: meta?.paidAmount !== undefined ? meta.paidAmount : localCandidate?.paidAmount,
+            paymentUpdatedAt: meta?.paymentUpdatedAt || localCandidate?.paymentUpdatedAt,
+            paymentNote: meta?.paymentNote || localCandidate?.paymentNote,
             proformaExportData,
             attachedFiles,
             pageOrder,
@@ -839,6 +862,9 @@ export const dbService = {
         isConfirmed: parsedMeta?.isConfirmed !== undefined ? Boolean(parsedMeta.isConfirmed) : (localSheet?.isConfirmed ?? Boolean(sheetData.is_confirmed)),
         finalGrandTotal: parsedMeta ? parsedMeta.finalGrandTotal : localSheet?.finalGrandTotal,
         advanceAmount: parsedMeta ? parsedMeta.advanceAmount : localSheet?.advanceAmount,
+        paidAmount: parsedMeta?.paidAmount !== undefined ? parsedMeta.paidAmount : localSheet?.paidAmount,
+        paymentUpdatedAt: parsedMeta?.paymentUpdatedAt || localSheet?.paymentUpdatedAt,
+        paymentNote: parsedMeta?.paymentNote || localSheet?.paymentNote,
         proformaExportData: parsedMeta ? parsedMeta.proformaExportData : localSheet?.proformaExportData,
         attachedFiles: sanitizeAttachedFiles(parsedMeta?.attachedFiles ?? localSheet?.attachedFiles),
         pageOrder: sanitizePageOrder(parsedMeta?.pageOrder ?? localSheet?.pageOrder),
@@ -881,10 +907,17 @@ export const dbService = {
     userId: string
   ): Promise<{ sheet: MeasurementSheet; error?: string }> {
     const existingLocal = sheetData.id ? localDb.getSheetById(sheetData.id) : null;
-    const normalizedInput: Partial<MeasurementSheet> =
-      sheetData.isConfirmed === undefined && existingLocal?.isConfirmed
-        ? { ...sheetData, isConfirmed: true }
-        : sheetData;
+    const normalizedInput: Partial<MeasurementSheet> = {
+      ...sheetData,
+      ...(sheetData.isConfirmed === undefined && existingLocal?.isConfirmed ? { isConfirmed: true } : {}),
+      ...(sheetData.paidAmount === undefined && existingLocal?.paidAmount !== undefined
+        ? {
+            paidAmount: existingLocal.paidAmount,
+            paymentUpdatedAt: existingLocal.paymentUpdatedAt,
+            paymentNote: existingLocal.paymentNote
+          }
+        : {})
+    };
     const sanitized = sanitizeAndComputeSheet(normalizedInput, userId);
 
     return enqueueSheetSave(sanitized.id, async () => {
@@ -937,6 +970,9 @@ export const dbService = {
           isConfirmed: Boolean(sanitized.isConfirmed),
           finalGrandTotal: sanitized.finalGrandTotal,
           advanceAmount: sanitized.advanceAmount,
+          paidAmount: sanitized.paidAmount,
+          paymentUpdatedAt: sanitized.paymentUpdatedAt,
+          paymentNote: sanitized.paymentNote,
           proformaExportData: sanitized.proformaExportData,
           attachedFiles: sanitized.attachedFiles,
           pageOrder: sanitized.pageOrder,
