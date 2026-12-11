@@ -24,7 +24,6 @@ import {
   Truck,
   Scissors,
   Layers,
-  Tag,
   ShieldCheck,
   Sparkles,
   ShoppingBag,
@@ -3676,41 +3675,29 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
             STEP 12: DISCOUNT & ADVANCE
             ========================================================================= */}
         {currentStep === 12 && (
-          <div className="card calc-step-card">
-            {/* Section Heading (no image banner) */}
-            <div className="calc-step-header" style={{ textAlign: 'center', marginBottom: '0.85rem' }}>
-              <h3 className="calc-step-title" style={{ justifyContent: 'center', fontSize: '1.15rem' }}>
-                <Tag size={18} color="var(--primary-600)" /> Customer Discount &amp; Concession
-              </h3>
-            </div>
-
-            {/* Current Bill Subtotal / Before Discount Display */}
+          <div className="card calc-step-card" style={{ padding: '0.75rem', gap: '0.5rem' }}>
+            {/* Compact Before Discount Bar */}
             <div style={{
               background: 'var(--bg-subtle, #f8fafc)',
               border: '1px solid var(--border-medium, #cbd5e1)',
               borderRadius: '8px',
-              padding: '0.65rem 0.95rem',
-              marginBottom: '0.75rem',
+              padding: '0.4rem 0.7rem',
               display: 'flex',
               justifyContent: 'space-between',
               alignItems: 'center',
-              flexWrap: 'wrap',
-              gap: '0.4rem',
-              maxWidth: '640px',
-              margin: '0 auto 0.75rem'
+              gap: '0.4rem'
             }}>
-              <span style={{ fontSize: '0.86rem', color: 'var(--text-muted, #64748b)', fontWeight: 600 }}>
-                Bill Total Before Discount:
+              <span style={{ fontSize: '0.8rem', color: 'var(--text-muted, #64748b)', fontWeight: 700 }}>
+                Bill Total:
               </span>
-              <span style={{ fontSize: '1.12rem', color: 'var(--text-main, #0f172a)', fontWeight: 800 }}>
+              <span style={{ fontSize: '1rem', color: 'var(--text-main, #0f172a)', fontWeight: 800 }}>
                 ₹{formatIndianCurrency(totalBeforeDiscount)}
               </span>
             </div>
 
-            {/* Input Card */}
-            <div className="calc-charge-card">
-              <div style={{ display: 'flex', justifyContent: 'center', marginBottom: '0.75rem' }}>
-                {/* Mode Toggle: Target Payable vs Flat Discount */}
+            {/* Compact Discount Card */}
+            <div className="calc-charge-card" style={{ padding: '0.6rem 0.7rem', margin: 0 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.4rem', marginBottom: '0.45rem' }}>
                 <div style={{ display: 'inline-flex', borderRadius: '6px', border: '1px solid var(--border-medium)', overflow: 'hidden' }}>
                   <button
                     type="button"
@@ -3722,8 +3709,8 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
                       }
                     }}
                     style={{
-                      padding: '0.4rem 1.15rem',
-                      fontSize: '0.85rem',
+                      padding: '0.28rem 0.75rem',
+                      fontSize: '0.78rem',
                       fontWeight: 700,
                       backgroundColor: discountMode === 'target_payable' ? 'var(--primary-800, #1e3a8a)' : 'var(--bg-subtle)',
                       color: discountMode === 'target_payable' ? '#fff' : 'var(--text-main)',
@@ -3731,7 +3718,7 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
                       cursor: 'pointer'
                     }}
                   >
-                    🎯 Total to Pay (₹)
+                    Total to Pay (₹)
                   </button>
                   <button
                     type="button"
@@ -3741,8 +3728,8 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
                       setDiscountValue(discountAmount);
                     }}
                     style={{
-                      padding: '0.4rem 1.15rem',
-                      fontSize: '0.85rem',
+                      padding: '0.28rem 0.75rem',
+                      fontSize: '0.78rem',
                       fontWeight: 700,
                       backgroundColor: discountMode === 'rupees' ? 'var(--primary-800, #1e3a8a)' : 'var(--bg-subtle)',
                       color: discountMode === 'rupees' ? '#fff' : 'var(--text-main)',
@@ -3754,152 +3741,113 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
                     Flat Discount ₹
                   </button>
                 </div>
-              </div>
 
-              {/* Discount Input Form based on mode */}
-              {discountMode === 'target_payable' && (
-                <div>
-                  <label style={{ display: 'block', fontSize: '0.84rem', fontWeight: 700, color: 'var(--text-main)', marginBottom: '0.3rem' }}>
-                    Total Amount Customer Will Pay (₹):
-                  </label>
-                  <div style={{ position: 'relative', width: '100%' }}>
-                    <span style={{ position: 'absolute', left: '10px', top: '50%', transform: 'translateY(-50%)', fontWeight: 700, fontSize: '1.05rem', color: 'var(--text-muted)' }}>
-                      ₹
-                    </span>
-                    <input
-                      type="number"
-                      className="calc-prefixed-input"
-                      value={targetPayableAmount}
-                      placeholder={totalBeforeDiscount > 0 ? `e.g. ${Math.floor(totalBeforeDiscount)} (Enter target amount)` : 'e.g. 3000'}
-                      onChange={(e) => {
-                        const val = e.target.value;
-                        setTargetPayableAmount(val);
-                        if (val && !isNaN(Number(val))) {
-                          const num = Number(val);
-                          if (num < totalBeforeDiscount) {
-                            setDiscountValue(Math.max(0, Math.round((totalBeforeDiscount - num) * 100) / 100));
-                          } else {
-                            setDiscountValue(0);
-                          }
-                        } else {
-                          setDiscountValue(0);
-                        }
-                      }}
-                      style={{ width: '100%', fontSize: '1.15rem', fontWeight: 700, borderRadius: '8px', border: '1.5px solid var(--border-medium)' }}
-                    />
-                  </div>
-                  {(targetPayableAmount !== '' || discountAmount > 0) && (
-                    <div style={{ marginTop: '0.4rem', textAlign: 'right' }}>
-                      <button
-                        type="button"
-                        className="btn btn-ghost btn-sm"
-                        onClick={() => {
-                          setTargetPayableAmount('');
-                          setDiscountValue(0);
-                        }}
-                        style={{ fontSize: '0.78rem', fontWeight: 600, padding: '0.2rem 0.55rem', color: 'var(--danger-500)', borderRadius: '6px' }}
-                      >
-                        Clear
-                      </button>
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {discountMode !== 'target_payable' && (
-                <div>
-                  <label style={{ display: 'block', fontSize: '0.84rem', fontWeight: 700, color: 'var(--text-main)', marginBottom: '0.3rem' }}>
-                    Direct Discount Deduction Amount (₹):
-                  </label>
-                  <div style={{ position: 'relative', width: '100%' }}>
-                    <span style={{ position: 'absolute', left: '10px', top: '50%', transform: 'translateY(-50%)', fontWeight: 700, fontSize: '1.05rem', color: 'var(--text-muted)' }}>
-                      ₹
-                    </span>
-                    <input
-                      type="number"
-                      className="calc-prefixed-input"
-                      value={discountValue === 0 ? '' : discountValue}
-                      placeholder="Enter discount to reduce"
-                      onChange={(e) => setDiscountValue(Math.max(0, Number(e.target.value) || 0))}
-                      style={{ width: '100%', fontSize: '1.15rem', fontWeight: 700, borderRadius: '8px', border: '1.5px solid var(--border-medium)' }}
-                    />
-                  </div>
-                  {discountValue > 0 && (
-                    <div style={{ marginTop: '0.4rem', textAlign: 'right' }}>
-                      <button
-                        type="button"
-                        className="btn btn-ghost btn-sm"
-                        onClick={() => setDiscountValue(0)}
-                        style={{ fontSize: '0.78rem', fontWeight: 600, padding: '0.2rem 0.55rem', color: 'var(--danger-500)', borderRadius: '6px' }}
-                      >
-                        Clear
-                      </button>
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
-
-            {/* Quick Running Total Banner */}
-            <div style={{
-              background: discountAmount > 0 ? '#f0fdf4' : 'var(--bg-card)',
-              padding: '0.65rem 0.95rem',
-              borderRadius: '8px',
-              border: discountAmount > 0 ? '1.5px solid #86efac' : '1px dashed var(--primary-300)',
-              display: 'flex',
-              justifyContent: 'space-between',
-              alignItems: 'center',
-              flexWrap: 'wrap',
-              gap: '0.4rem',
-              maxWidth: '640px',
-              margin: '0.55rem auto 0',
-              width: '100%'
-            }}>
-              <div>
-                <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)', fontWeight: 600 }}>
-                  {discountAmount > 0 ? '🎉 Discount Auto-Detected:' : 'Discount Deducted:'}
-                </div>
-                <span style={{ fontSize: '1.05rem', color: discountAmount > 0 ? '#15803d' : 'var(--danger-600, #dc2626)', fontWeight: 800 }}>
-                  -₹{formatIndianCurrency(discountAmount)}
-                </span>
-                {discountAmount > 0 && totalBeforeDiscount > 0 && (
-                  <span style={{ fontSize: '0.76rem', fontWeight: 700, marginLeft: '0.35rem', color: '#16a34a' }}>
-                    ({Math.round((discountAmount / totalBeforeDiscount) * 1000) / 10}% off)
-                  </span>
-                )}
-              </div>
-              <div style={{ textAlign: 'right' }}>
-                <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)', fontWeight: 600 }}>
-                  Total Payable:
-                </div>
-                <strong style={{ fontSize: '1.22rem', color: 'var(--primary-800)', fontWeight: 800 }}>
-                  ₹{formatIndianCurrency(finalGrandTotal)}
-                </strong>
-              </div>
-            </div>
-
-            {/* Advance Section */}
-            <div className="calc-charge-card" style={{ marginTop: '0.9rem' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem' }}>
-                <h4 style={{ margin: 0, fontSize: '0.95rem', fontWeight: 800, color: 'var(--text-main)' }}>
-                  Advance
-                </h4>
-                {advanceAmount > 0 && (
+                {((discountMode === 'target_payable' && (targetPayableAmount !== '' || discountAmount > 0)) ||
+                  (discountMode !== 'target_payable' && discountValue > 0)) && (
                   <button
                     type="button"
                     className="btn btn-ghost btn-sm"
-                    onClick={() => setAdvanceAmount(0)}
-                    style={{ fontSize: '0.78rem', fontWeight: 600, padding: '0.2rem 0.55rem', color: 'var(--danger-500)', borderRadius: '6px' }}
+                    onClick={() => {
+                      setTargetPayableAmount('');
+                      setDiscountValue(0);
+                    }}
+                    style={{ fontSize: '0.74rem', fontWeight: 700, padding: '0.15rem 0.45rem', color: 'var(--danger-500)' }}
                   >
                     Clear
                   </button>
                 )}
               </div>
-              <label style={{ display: 'block', fontSize: '0.84rem', fontWeight: 700, color: 'var(--text-main)', marginBottom: '0.3rem' }}>
-                Advance Amount Paid (₹):
-              </label>
+
+              {discountMode === 'target_payable' ? (
+                <div style={{ position: 'relative', width: '100%' }}>
+                  <span style={{ position: 'absolute', left: '10px', top: '50%', transform: 'translateY(-50%)', fontWeight: 700, fontSize: '0.98rem', color: 'var(--text-muted)' }}>
+                    ₹
+                  </span>
+                  <input
+                    type="number"
+                    className="calc-prefixed-input"
+                    value={targetPayableAmount}
+                    placeholder={totalBeforeDiscount > 0 ? `Total customer will pay (e.g. ${Math.floor(totalBeforeDiscount)})` : 'Total customer will pay'}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setTargetPayableAmount(val);
+                      if (val && !isNaN(Number(val))) {
+                        const num = Number(val);
+                        if (num < totalBeforeDiscount) {
+                          setDiscountValue(Math.max(0, Math.round((totalBeforeDiscount - num) * 100) / 100));
+                        } else {
+                          setDiscountValue(0);
+                        }
+                      } else {
+                        setDiscountValue(0);
+                      }
+                    }}
+                    style={{ width: '100%', fontSize: '1.05rem', fontWeight: 700, borderRadius: '8px', border: '1.5px solid var(--border-medium)' }}
+                  />
+                </div>
+              ) : (
+                <div style={{ position: 'relative', width: '100%' }}>
+                  <span style={{ position: 'absolute', left: '10px', top: '50%', transform: 'translateY(-50%)', fontWeight: 700, fontSize: '0.98rem', color: 'var(--text-muted)' }}>
+                    ₹
+                  </span>
+                  <input
+                    type="number"
+                    className="calc-prefixed-input"
+                    value={discountValue === 0 ? '' : discountValue}
+                    placeholder="Direct discount amount (₹)"
+                    onChange={(e) => setDiscountValue(Math.max(0, Number(e.target.value) || 0))}
+                    style={{ width: '100%', fontSize: '1.05rem', fontWeight: 700, borderRadius: '8px', border: '1.5px solid var(--border-medium)' }}
+                  />
+                </div>
+              )}
+
+              {/* Compact 1-line Discount & Payable summary */}
+              <div style={{
+                marginTop: '0.45rem',
+                padding: '0.38rem 0.65rem',
+                borderRadius: '6px',
+                background: discountAmount > 0 ? '#f0fdf4' : 'var(--bg-subtle)',
+                border: discountAmount > 0 ? '1px solid #86efac' : '1px solid var(--border-light)',
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                flexWrap: 'wrap',
+                gap: '0.35rem',
+                fontSize: '0.82rem'
+              }}>
+                <span>
+                  Discount: <strong style={{ color: discountAmount > 0 ? '#15803d' : 'var(--text-muted)' }}>-₹{formatIndianCurrency(discountAmount)}</strong>
+                  {discountAmount > 0 && totalBeforeDiscount > 0 && (
+                    <span style={{ fontSize: '0.74rem', fontWeight: 700, marginLeft: '0.25rem', color: '#16a34a' }}>
+                      ({Math.round((discountAmount / totalBeforeDiscount) * 1000) / 10}%)
+                    </span>
+                  )}
+                </span>
+                <span>
+                  Payable: <strong style={{ color: 'var(--primary-800)', fontSize: '0.95rem' }}>₹{formatIndianCurrency(finalGrandTotal)}</strong>
+                </span>
+              </div>
+            </div>
+
+            {/* Compact Advance Card */}
+            <div className="calc-charge-card" style={{ padding: '0.6rem 0.7rem', margin: 0 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.35rem' }}>
+                <span style={{ fontSize: '0.82rem', fontWeight: 800, color: 'var(--text-main)' }}>
+                  Advance Paid (₹)
+                </span>
+                {advanceAmount > 0 && (
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    onClick={() => setAdvanceAmount(0)}
+                    style={{ fontSize: '0.74rem', fontWeight: 700, padding: '0.1rem 0.45rem', color: 'var(--danger-500)' }}
+                  >
+                    Clear
+                  </button>
+                )}
+              </div>
               <div style={{ position: 'relative', width: '100%' }}>
-                <span style={{ position: 'absolute', left: '10px', top: '50%', transform: 'translateY(-50%)', fontWeight: 700, fontSize: '1.05rem', color: 'var(--text-muted)' }}>
+                <span style={{ position: 'absolute', left: '10px', top: '50%', transform: 'translateY(-50%)', fontWeight: 700, fontSize: '0.98rem', color: 'var(--text-muted)' }}>
                   ₹
                 </span>
                 <input
@@ -3908,33 +3856,128 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
                   value={advanceAmount === 0 ? '' : advanceAmount}
                   placeholder="Enter advance amount (if any)"
                   onChange={(e) => setAdvanceAmount(Math.max(0, Number(e.target.value) || 0))}
-                  style={{ width: '100%', fontSize: '1.15rem', fontWeight: 700, borderRadius: '8px', border: '1.5px solid var(--border-medium)' }}
+                  style={{ width: '100%', fontSize: '1.05rem', fontWeight: 700, borderRadius: '8px', border: '1.5px solid var(--border-medium)' }}
                 />
               </div>
 
               {advanceAmount > 0 && (
                 <div style={{
-                  marginTop: '0.65rem',
-                  padding: '0.55rem 0.85rem',
-                  borderRadius: '8px',
+                  marginTop: '0.45rem',
+                  padding: '0.38rem 0.65rem',
+                  borderRadius: '6px',
                   background: '#eff6ff',
                   border: '1px solid #bfdbfe',
                   display: 'flex',
                   justifyContent: 'space-between',
                   alignItems: 'center',
                   flexWrap: 'wrap',
-                  gap: '0.4rem'
+                  gap: '0.35rem',
+                  fontSize: '0.82rem'
                 }}>
-                  <div>
-                    <div style={{ fontSize: '0.75rem', color: '#1e40af', fontWeight: 600 }}>Advance Received:</div>
-                    <strong style={{ fontSize: '1rem', color: '#166534' }}>-₹{formatIndianCurrency(advanceAmount)}</strong>
-                  </div>
-                  <div style={{ textAlign: 'right' }}>
-                    <div style={{ fontSize: '0.75rem', color: '#1e40af', fontWeight: 600 }}>Amount to be Paid (Remaining):</div>
-                    <strong style={{ fontSize: '1.1rem', color: '#1e3a8a' }}>₹{formatIndianCurrency(remainingPayableAmount)}</strong>
-                  </div>
+                  <span>
+                    Advance: <strong style={{ color: '#166534' }}>-₹{formatIndianCurrency(advanceAmount)}</strong>
+                  </span>
+                  <span>
+                    Remaining: <strong style={{ color: '#1e3a8a', fontSize: '0.95rem' }}>₹{formatIndianCurrency(remainingPayableAmount)}</strong>
+                  </span>
                 </div>
               )}
+            </div>
+
+            {/* Horizontal Action Buttons: WhatsApp, PDF, Print, Preview */}
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '0.4rem', marginTop: '0.15rem' }}>
+              <button
+                type="button"
+                onClick={handleShareWhatsApp}
+                disabled={isSendingWhatsApp}
+                style={{
+                  backgroundColor: '#25D366',
+                  color: '#ffffff',
+                  border: 'none',
+                  borderRadius: '8px',
+                  padding: '0.5rem 0.25rem',
+                  fontSize: '0.75rem',
+                  fontWeight: 800,
+                  cursor: isSendingWhatsApp ? 'wait' : 'pointer',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: '0.2rem'
+                }}
+              >
+                <WhatsAppLogo size={18} />
+                <span>WhatsApp</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleExportPdf}
+                style={{
+                  backgroundColor: '#dc2626',
+                  color: '#ffffff',
+                  border: 'none',
+                  borderRadius: '8px',
+                  padding: '0.5rem 0.25rem',
+                  fontSize: '0.75rem',
+                  fontWeight: 800,
+                  cursor: 'pointer',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: '0.2rem'
+                }}
+              >
+                <FileDown size={18} />
+                <span>PDF</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handlePrint}
+                style={{
+                  backgroundColor: 'var(--primary-700, #4b3621)',
+                  color: '#ffffff',
+                  border: 'none',
+                  borderRadius: '8px',
+                  padding: '0.5rem 0.25rem',
+                  fontSize: '0.75rem',
+                  fontWeight: 800,
+                  cursor: 'pointer',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: '0.2rem'
+                }}
+              >
+                <Printer size={18} />
+                <span>Print</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setIsProformaModalOpen(true)}
+                style={{
+                  backgroundColor: '#f8fafc',
+                  color: '#0f172a',
+                  border: '1.5px solid #cbd5e1',
+                  borderRadius: '8px',
+                  padding: '0.5rem 0.25rem',
+                  fontSize: '0.75rem',
+                  fontWeight: 800,
+                  cursor: 'pointer',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: '0.2rem'
+                }}
+              >
+                <FileText size={18} />
+                <span>Preview</span>
+              </button>
             </div>
           </div>
         )}
