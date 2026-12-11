@@ -389,6 +389,16 @@ export function resolveSheetMaterialSubtotal(sheet: MeasurementSheet): number {
   return 0;
 }
 
+function resolveSheetGstAmount(sheet: MeasurementSheet, fallbackBase: number): number {
+  const gstPct = Math.max(0, toNum(sheet.gstPercent));
+  if (gstPct <= 0) return 0;
+  const taxableBase =
+    sheet.customGstTaxableAmount !== undefined && sheet.customGstTaxableAmount !== null
+      ? Math.max(0, toNum(sheet.customGstTaxableAmount))
+      : fallbackBase;
+  return round2((taxableBase * gstPct) / 100);
+}
+
 export function resolveSheetGrandTotal(sheet: MeasurementSheet): number {
   const explicit = toNum(sheet.finalGrandTotal);
   if (explicit > 0) return round2(explicit);
@@ -400,13 +410,7 @@ export function resolveSheetGrandTotal(sheet: MeasurementSheet): number {
   const charges = resolveSheetChargesTotal(sheet);
   const discountAmt = Math.max(0, toNum(sheet.discount?.amount));
   const preTax = Math.max(0, material + charges - discountAmt);
-  const gstPct = Math.max(0, toNum(sheet.gstPercent));
-  if (gstPct > 0) {
-    const customTaxable = Math.max(0, toNum(sheet.customGstTaxableAmount));
-    const taxableBase = customTaxable > 0 ? customTaxable : preTax;
-    return round2(preTax + (taxableBase * gstPct) / 100);
-  }
-  return round2(preTax);
+  return round2(preTax + resolveSheetGstAmount(sheet, preTax));
 }
 
 export function resolveSheetPaymentSummary(sheet: MeasurementSheet): SheetPaymentSummary {
@@ -866,10 +870,7 @@ export function computeAnalyticsSummary(
       const chg = resolveSheetChargesTotal(sheet);
       const disc = Math.max(0, toNum(sheet.discount?.amount));
       const preTax = Math.max(0, mat + chg - disc);
-      const gstPct = Math.max(0, toNum(sheet.gstPercent));
-      const customTaxable = Math.max(0, toNum(sheet.customGstTaxableAmount));
-      const gstAmt =
-        gstPct > 0 ? round2(((customTaxable > 0 ? customTaxable : preTax) * gstPct) / 100) : 0;
+      const gstAmt = resolveSheetGstAmount(sheet, preTax);
 
       confirmedMaterialTotal += mat;
       confirmedChargesTotal += chg;

@@ -463,9 +463,10 @@ export const ProformaInvoiceModal: React.FC<ProformaInvoiceProps> = ({
   const additionalChargesSum = totalCarpentryWorks + totalTransportation + totalPlaning + totalOther;
   const discAmount = sheet?.discount?.amount || 0;
   const subtotalWithCharges = effectiveWoodTotalAmount + additionalChargesSum;
-  const gstTaxableBase = (sheet?.customGstTaxableAmount && sheet.customGstTaxableAmount > 0)
-    ? sheet.customGstTaxableAmount
-    : subtotalWithCharges;
+  const gstTaxableBase =
+    sheet?.customGstTaxableAmount !== undefined
+      ? Math.max(0, sheet.customGstTaxableAmount)
+      : subtotalWithCharges;
   const gstAmount = sheet?.gstPercent ? Math.round((gstTaxableBase * (sheet.gstPercent / 100)) * 100) / 100 : 0;
   const hasCustomEdits = Object.keys(customRates).length > 0;
   const computedFallback = Math.max(0, subtotalWithCharges + gstAmount - discAmount);

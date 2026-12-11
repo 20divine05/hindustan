@@ -385,7 +385,9 @@ function computeSheetSummaryGrandTotal(source: {
   }
   const sub = woodAmt + acSum;
   if (sub <= 0) return undefined;
-  const gstBase = (source.customGstTaxableAmount && source.customGstTaxableAmount > 0) ? source.customGstTaxableAmount : sub;
+  const gstBase = source.customGstTaxableAmount !== undefined
+    ? Math.max(0, source.customGstTaxableAmount)
+    : sub;
   const gstAmt = source.gstPercent ? Math.round((gstBase * (source.gstPercent / 100)) * 100) / 100 : 0;
   const discAmt = source.discount?.amount || 0;
   return Math.max(0, Math.round((sub + gstAmt - discAmt) * 100) / 100);

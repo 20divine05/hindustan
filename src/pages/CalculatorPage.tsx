@@ -955,10 +955,8 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
   const subtotalWithCharges = activeTimberSubtotal + additionalChargesTotal;
 
   // The specific amount on which GST is applied:
-  // User enters custom amount directly (e.g. ₹ 5,000) or defaults to the subtotal with charges
-  const gstTaxableBase = (customGstTaxableAmount > 0)
-    ? customGstTaxableAmount
-    : subtotalWithCharges;
+  // Defaults to 0 when blank; user enters taxable base explicitly to apply GST
+  const gstTaxableBase = customGstTaxableAmount > 0 ? customGstTaxableAmount : 0;
 
   // GST Amount is calculated strictly on the gstTaxableBase
   const gstAmount = Math.round((gstTaxableBase * ((gstPercent || 0) / 100)) * 100) / 100;
@@ -1110,7 +1108,7 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
         value: discountMode === 'percentage' ? discountValue : discountAmount,
         amount: discountAmount
       },
-      customGstTaxableAmount: customGstTaxableAmount > 0 ? customGstTaxableAmount : undefined,
+      customGstTaxableAmount: customGstTaxableAmount > 0 ? customGstTaxableAmount : 0,
       gstPercent,
       finalGrandTotal: (finalGrandTotal && finalGrandTotal > 0) ? finalGrandTotal : totalBeforeDiscount,
       advanceAmount: advanceAmount > 0 ? advanceAmount : undefined,
@@ -1657,7 +1655,7 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
       discountAmount,
       discountDesc: discountMode === 'percentage' ? `${discountValue}%` : undefined,
       gstPercent,
-      gstTaxableBase: (customGstTaxableAmount > 0 && customGstTaxableAmount !== subtotalWithCharges) ? gstTaxableBase : undefined,
+      gstTaxableBase: customGstTaxableAmount > 0 ? gstTaxableBase : 0,
       finalGrandTotal,
       advanceAmount: advanceAmount > 0 ? advanceAmount : undefined,
       gstAmount,
@@ -3630,7 +3628,7 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
                     type="number"
                     autoFocus={editingChargeField === 'gst_base'}
                     className="calc-prefixed-input"
-                    placeholder={`GST Taxable Base (${formatIndianCurrency(subtotalWithCharges)})`}
+                    placeholder="GST Taxable Base (0.00)"
                     value={customGstTaxableAmount === 0 ? '' : customGstTaxableAmount}
                     onFocus={() => setEditingChargeField('gst_base')}
                     onBlur={() => setEditingChargeField((prev) => (prev === 'gst_base' ? null : prev))}
@@ -5002,7 +5000,7 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
               discountAmount={discountAmount}
               discountDesc={discountMode === 'percentage' ? `${discountValue}%` : undefined}
               gstPercent={gstPercent}
-              gstTaxableBase={(customGstTaxableAmount > 0 && customGstTaxableAmount !== subtotalWithCharges) ? gstTaxableBase : undefined}
+              gstTaxableBase={customGstTaxableAmount > 0 ? gstTaxableBase : 0}
               gstAmount={gstAmount}
               finalGrandTotal={finalGrandTotal}
               advanceAmount={advanceAmount}

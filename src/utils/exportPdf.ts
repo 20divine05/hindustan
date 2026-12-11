@@ -483,8 +483,8 @@ export function createProformaInvoiceDoc(
     (resolvedAdditionalCharges?.other || 0);
   const effectiveGstPercent = invoiceData?.gstPercent ?? sheet.gstPercent ?? 0;
   const gstTaxableBase = invoiceData?.gstTaxableBase ?? (
-    (sheet.customGstTaxableAmount && sheet.customGstTaxableAmount > 0)
-      ? sheet.customGstTaxableAmount
+    sheet.customGstTaxableAmount !== undefined
+      ? Math.max(0, sheet.customGstTaxableAmount)
       : (totalAmount + additionalChargesSum)
   );
   const gstAmt = invoiceData?.gstAmount !== undefined
