@@ -14,10 +14,11 @@ export interface StaffPinSession {
   loggedInAt: string;
 }
 
+export const STAFF_PINS_SHEET_ID = '00000000-0000-4000-8000-000000000001';
+export const STAFF_PINS_SHEET_NAME = '__HS_STAFF_PINS__';
+
 const LOCAL_PINS_KEY = 'hs_staff_pins_v1';
 const SESSION_PIN_KEY = 'hs_staff_pin_session_v1';
-const STAFF_PIN_STATUS = 'staff_pin';
-const STAFF_PIN_PREFIX = 'staff-pin:';
 
 function readLocalPins(): StaffPinEntry[] {
   try {
@@ -45,19 +46,49 @@ function generatePinId(): string {
   return `pin_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 }
 
-function mapSupabaseRow(row: any): StaffPinEntry {
-  return {
-    id: row.id,
-    name: (row.label || '').trim(),
-    pin: (row.ip_address || '').trim(),
-    createdAt: row.created_at
-  };
+async function savePinsToCloud(pins: StaffPinEntry[]): Promise<boolean> {
+  writeLocalPins(pins);
+  const supabase = getSupabase();
+  if (!supabase) return false;
+
+  try {
+    const now = new Date().toISOString();
+    const { error } = await supabase
+      .from('measurement_sheets')
+      .upsert(
+        {
+          id: STAFF_PINS_SHEET_ID,
+          user_id: null,
+          sheet_name: STAFF_PINS_SHEET_NAME,
+          customer_name: '',
+          project_name: '',
+          reference_number: '',
+          measurement_date: '2026-01-01',
+          notes: JSON.stringify(pins),
+          total_entries: pins.length,
+          total_pieces: 0,
+          total_cft: 0,
+          total_sqft: 0,
+          updated_at: now
+        },
+        { onConflict: 'id' }
+      );
+
+    if (error) {
+      console.warn('Supabase savePinsToCloud error:', error);
+      return false;
+    }
+    return true;
+  } catch (err) {
+    console.warn('Supabase savePinsToCloud exception:', err);
+    return false;
+  }
 }
 
 export const staffPinService = {
   getActiveSession(): StaffPinSession | null {
     try {
-      const raw = sessionStorage.getItem(SESSION_PIN_KEY);
+      const raw = localStorage.getItem(SESSION_PIN_KEY) || sessionStorage.getItem(SESSION_PIN_KEY);
       if (!raw) return null;
       const parsed = JSON.parse(raw) as StaffPinSession;
       if (parsed && parsed.name && /^\d{4}$/.test(parsed.pin)) {
@@ -77,6 +108,7 @@ export const staffPinService = {
       loggedInAt: new Date().toISOString()
     };
     try {
+      localStorage.setItem(SESSION_PIN_KEY, JSON.stringify(session));
       sessionStorage.setItem(SESSION_PIN_KEY, JSON.stringify(session));
     } catch {
       // ignore
@@ -86,6 +118,7 @@ export const staffPinService = {
 
   clearActiveSession(): void {
     try {
+      localStorage.removeItem(SESSION_PIN_KEY);
       sessionStorage.removeItem(SESSION_PIN_KEY);
     } catch {
       // ignore
@@ -97,17 +130,25 @@ export const staffPinService = {
     if (supabase) {
       try {
         const { data, error } = await supabase
-          .from('app_visitors')
-          .select('id, label, ip_address, created_at')
-          .eq('status', STAFF_PIN_STATUS)
-          .order('created_at', { ascending: true });
+          .from('measurement_sheets')
+          .select('notes')
+          .eq('id', STAFF_PINS_SHEET_ID)
+          .maybeSingle();
 
-        if (!error && Array.isArray(data)) {
-          const mapped = data
-            .map(mapSupabaseRow)
-            .filter((item) => item.name && /^\d{4}$/.test(item.pin));
-          writeLocalPins(mapped);
-          return mapped;
+        if (!error && data && typeof data.notes === 'string') {
+          const parsed = JSON.parse(data.notes);
+          if (Array.isArray(parsed)) {
+            const valid = parsed.filter(
+              (item: any) =>
+                item &&
+                typeof item.name === 'string' &&
+                item.name.trim() &&
+                typeof item.pin === 'string' &&
+                /^\d{4}$/.test(item.pin.trim())
+            );
+            writeLocalPins(valid);
+            return valid;
+          }
         }
       } catch (err) {
         console.warn('Supabase staff PIN fetch failed, using local fallback:', err);
@@ -132,50 +173,15 @@ export const staffPinService = {
       return { error: `PIN ${cleanPin} is already assigned to another staff member.` };
     }
 
-    const now = new Date().toISOString();
-    const localId = generatePinId();
-    const supabase = getSupabase();
-
-    if (supabase) {
-      try {
-        const { data, error } = await supabase
-          .from('app_visitors')
-          .insert({
-            device_id: `${STAFF_PIN_PREFIX}${localId}`,
-            ip_address: cleanPin,
-            city: 'PIN Login',
-            region: 'Staff',
-            country: 'IN',
-            isp: 'Hindustan Admin',
-            device_type: 'PIN',
-            browser: 'Staff',
-            os: 'Web',
-            user_agent: 'Staff 4-Digit PIN',
-            status: STAFF_PIN_STATUS,
-            label: cleanName,
-            first_seen: now,
-            last_seen: now
-          })
-          .select('id, label, ip_address, created_at')
-          .single();
-
-        if (!error && data) {
-          const entry = mapSupabaseRow(data);
-          writeLocalPins([...existing, entry]);
-          return { entry };
-        }
-      } catch (err) {
-        console.warn('Supabase addPin error, falling back to localStorage:', err);
-      }
-    }
-
     const entry: StaffPinEntry = {
-      id: localId,
+      id: generatePinId(),
       name: cleanName,
       pin: cleanPin,
-      createdAt: now
+      createdAt: new Date().toISOString()
     };
-    writeLocalPins([...existing, entry]);
+
+    const next = [...existing, entry];
+    await savePinsToCloud(next);
     return { entry };
   },
 
@@ -195,55 +201,16 @@ export const staffPinService = {
       return { error: `PIN ${cleanPin} is already assigned to another staff member.` };
     }
 
-    const now = new Date().toISOString();
-    const supabase = getSupabase();
-
-    if (supabase) {
-      try {
-        const { data, error } = await supabase
-          .from('app_visitors')
-          .update({
-            label: cleanName,
-            ip_address: cleanPin,
-            updated_at: now
-          })
-          .eq('id', id)
-          .eq('status', STAFF_PIN_STATUS)
-          .select('id, label, ip_address, created_at')
-          .single();
-
-        if (!error && data) {
-          const updated = mapSupabaseRow(data);
-          writeLocalPins(existing.map((item) => (item.id === id ? updated : item)));
-          return { entry: updated };
-        }
-      } catch (err) {
-        console.warn('Supabase updatePin error, falling back to localStorage:', err);
-      }
-    }
-
     const updated: StaffPinEntry = { id, name: cleanName, pin: cleanPin };
-    writeLocalPins(existing.map((item) => (item.id === id ? updated : item)));
+    const next = existing.map((item) => (item.id === id ? updated : item));
+    await savePinsToCloud(next);
     return { entry: updated };
   },
 
   async deletePin(id: string): Promise<boolean> {
     const existing = await this.getAllPins();
-    const supabase = getSupabase();
-
-    if (supabase) {
-      try {
-        await supabase
-          .from('app_visitors')
-          .delete()
-          .eq('id', id)
-          .eq('status', STAFF_PIN_STATUS);
-      } catch (err) {
-        console.warn('Supabase deletePin error:', err);
-      }
-    }
-
-    writeLocalPins(existing.filter((item) => item.id !== id));
+    const next = existing.filter((item) => item.id !== id);
+    await savePinsToCloud(next);
     return true;
   },
 

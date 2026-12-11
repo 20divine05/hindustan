@@ -594,6 +594,7 @@ export const dbService = {
       const localMap = new Map(localDb.getAllRawSheets().map((ls) => [ls.id, ls]));
 
       return (data || [])
+        .filter((row) => row.id !== '00000000-0000-4000-8000-000000000001' && row.sheet_name !== '__HS_STAFF_PINS__')
         .map((row) => {
           let meta: Record<string, any> | null = null;
           let isConfirmed = Boolean(row.is_confirmed);
