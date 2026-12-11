@@ -83,6 +83,7 @@ interface CalculatorPageProps {
   onSaved?: (sheet: MeasurementSheet) => void;
   onNewSheet?: () => void;
   businessSettings?: BusinessSettings;
+  activeStaffName?: string;
 }
 
 export interface SavedCustomer {
@@ -193,7 +194,8 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
   sheetToEdit,
   onSaved,
   onNewSheet,
-  businessSettings
+  businessSettings,
+  activeStaffName
 }) => {
   const { user } = useAuth();
 
@@ -245,7 +247,7 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
 
   // Step 2: Customer Type & Creator Tracking (internal office tracking, excluded from invoice)
   const [customerType, setCustomerType] = useState<'b2b' | 'b2c'>(seedSheet?.customerType || 'b2c');
-  const [createdByName, setCreatedByName] = useState<string>(seedSheet?.createdByName || '');
+  const [createdByName, setCreatedByName] = useState<string>(seedSheet?.createdByName || activeStaffName || '');
   const [invoiceStartedAt, setInvoiceStartedAt] = useState<string>(
     () => seedSheet?.invoiceStartedAt || seedSheet?.createdAt || new Date().toISOString()
   );
@@ -493,7 +495,7 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
       isConfirmedRef.current = Boolean(sheetToEdit.isConfirmed);
       setVoucherType(sheetToEdit.voucherType || 'sales');
       setCustomerType(sheetToEdit.customerType || 'b2c');
-      setCreatedByName(sheetToEdit.createdByName || '');
+      setCreatedByName(sheetToEdit.createdByName || activeStaffName || '');
       setInvoiceStartedAt(sheetToEdit.invoiceStartedAt || sheetToEdit.createdAt || new Date().toISOString());
       setCustomerName(sheetToEdit.customerName || '');
       setCustomerPhone(sheetToEdit.customerPhone || '');
@@ -1304,7 +1306,7 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
       sheetName,
       voucherType,
       customerType,
-      createdByName,
+      createdByName: createdByName || activeStaffName || '',
       invoiceStartedAt,
       customerName,
       customerPhone,
@@ -1641,7 +1643,7 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
     setSheetName('K Timber Tally Sheet');
     isConfirmedRef.current = false;
     setCustomerType('b2c');
-    setCreatedByName('');
+    setCreatedByName(activeStaffName || '');
     setInvoiceStartedAt(new Date().toISOString());
     setCustomerName('');
     setCustomerPhone('');
@@ -5171,11 +5173,6 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
                     return;
                   }
 
-                  if (currentStep === 5 && !isShipToTouched) {
-                    setCurrentStep(3);
-                    window.scrollTo({ top: 0, behavior: 'smooth' });
-                    return;
-                  }
                   if (currentStep === 6 && logType === 'round') {
                     if (roundLogStage === 'entry') {
                       if (roundLogItems.length === 0) {
@@ -5205,23 +5202,7 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
                   window.scrollTo({ top: 0, behavior: 'smooth' });
                 }}
               >
-                <span>
-                  {currentStep === 1 && 'Next: Bill To Details →'}
-                  {currentStep === 3 && 'Next →'}
-                  {currentStep === 4 && 'Next: Select Log Type (Cut / Round) →'}
-                  {currentStep === 5 && (logType === 'round' ? 'Next: Round Log Calculator →' : 'Next: Timber Calculator →')}
-                  {currentStep === 6 && (
-                    logType === 'round' ? (
-                      roundLogStage === 'entry' ? 'Next: Girth Sorting →' :
-                      roundLogStage === 'sorting' ? 'Next: Slab Pricing →' :
-                      'Next: Additional Charges →'
-                    ) : 'Next: Additional Charges →'
-                  )}
-                  {currentStep === 7 && 'Next: GST Tax →'}
-                  {currentStep === 11 && 'Next: Discount →'}
-                  {currentStep === 12 && 'Next: Order Sorting →'}
-                  {currentStep === 13 && 'Next: Invoice & Share →'}
-                </span>
+                <span>Next →</span>
               </button>
             ) : (
               <button

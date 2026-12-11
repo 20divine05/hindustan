@@ -1,6 +1,8 @@
 import React, { useState, useEffect, lazy, Suspense } from 'react';
 import { AuthProvider } from './contexts/AuthContext';
 import { Navbar } from './components/Navbar';
+import { PinLoginScreen } from './components/PinLoginScreen';
+import { staffPinService, type StaffPinSession } from './services/staffPinService';
 import type { BusinessSettings, MeasurementSheet } from './types';
 import { dbService } from './services/db';
 import {
@@ -66,7 +68,11 @@ const PageLoadingFallback: React.FC<{ label?: string }> = ({ label = 'Loading...
   </div>
 );
 
-const MainApp: React.FC<{ onNavigateToAdmin?: () => void }> = ({ onNavigateToAdmin }) => {
+const MainApp: React.FC<{
+  onNavigateToAdmin?: () => void;
+  activeStaffName?: string;
+  onPinLogout?: () => void;
+}> = ({ onNavigateToAdmin, activeStaffName, onPinLogout }) => {
   const [currentView, setCurrentView] = useState<AppNavView>(() => loadActiveView() || 'calculator');
   const [activeSheet, setActiveSheet] = useState<MeasurementSheet | null>(null);
 
@@ -130,7 +136,8 @@ const MainApp: React.FC<{ onNavigateToAdmin?: () => void }> = ({ onNavigateToAdm
           }
           setCurrentView(view);
         }}
-        onNavigateToAdmin={onNavigateToAdmin}
+        activeStaffName={activeStaffName}
+        onPinLogout={onPinLogout}
         activeSheetName={activeSheet?.sheetName}
         businessSettings={settings}
       />
@@ -154,6 +161,7 @@ const MainApp: React.FC<{ onNavigateToAdmin?: () => void }> = ({ onNavigateToAdm
               }}
               onNewSheet={() => setActiveSheet(null)}
               businessSettings={settings}
+              activeStaffName={activeStaffName}
             />
           )}
 
@@ -271,6 +279,10 @@ export function App() {
     };
   }, []);
 
+  const [pinSession, setPinSession] = useState<StaffPinSession | null>(() => {
+    return staffPinService.getActiveSession();
+  });
+
   const [initialBiz] = useState<BusinessSettings>(() => loadBusinessSettings());
 
   useEffect(() => {
@@ -305,10 +317,31 @@ export function App() {
     );
   }
 
-  // 2. Render full timber calculation app directly
+  // 2. Staff 4-Digit PIN Login Gate for Main Website
+  if (!pinSession) {
+    return (
+      <PinLoginScreen
+        businessSettings={initialBiz}
+        onLoginSuccess={(entry) => {
+          const session = staffPinService.setActiveSession(entry);
+          setPinSession(session);
+        }}
+        onNavigateToAdmin={handleNavigateToAdmin}
+      />
+    );
+  }
+
+  // 3. Authenticated via 4-Digit Staff PIN: Render full timber calculation app
   return (
     <AuthProvider>
-      <MainApp onNavigateToAdmin={handleNavigateToAdmin} />
+      <MainApp
+        onNavigateToAdmin={handleNavigateToAdmin}
+        activeStaffName={pinSession.name}
+        onPinLogout={() => {
+          staffPinService.clearActiveSession();
+          setPinSession(null);
+        }}
+      />
     </AuthProvider>
   );
 }

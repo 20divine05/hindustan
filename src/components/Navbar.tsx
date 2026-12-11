@@ -8,9 +8,9 @@ import {
   UserCheck,
   ChevronDown,
   SlidersHorizontal,
-  ShieldCheck,
   Printer,
-  BarChart3
+  BarChart3,
+  LogOut
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { SupabaseConfigModal } from './SupabaseConfigModal';
@@ -23,7 +23,8 @@ export type NavView = 'dashboard' | 'calculator' | 'history' | 'measurement_shee
 interface NavbarProps {
   currentView: NavView;
   onNavigate: (view: NavView) => void;
-  onNavigateToAdmin?: () => void;
+  activeStaffName?: string;
+  onPinLogout?: () => void;
   activeSheetName?: string;
   businessSettings?: BusinessSettings;
 }
@@ -31,7 +32,8 @@ interface NavbarProps {
 export const Navbar: React.FC<NavbarProps> = ({
   currentView,
   onNavigate,
-  onNavigateToAdmin,
+  activeStaffName,
+  onPinLogout,
   activeSheetName,
   businessSettings
 }) => {
@@ -41,7 +43,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   const [isMobileNavMenuOpen, setIsMobileNavMenuOpen] = useState(false);
   const biz = resolveBusinessSettings(businessSettings);
   const isSharedStaffProfile = !user || user.id === 'hindustan-staff' || user.id.startsWith('demo-');
-  const toggleDisplayName = isSharedStaffProfile ? biz.companyName : (user.fullName || biz.companyName);
+  const toggleDisplayName = activeStaffName || (isSharedStaffProfile ? biz.companyName : (user.fullName || biz.companyName));
   const toggleDisplayEmail = user?.id === 'hindustan-staff' ? biz.email : (user?.email || biz.email);
   const toggleInitial = (toggleDisplayName || 'H').trim().charAt(0).toUpperCase() || 'H';
 
@@ -527,25 +529,23 @@ export const Navbar: React.FC<NavbarProps> = ({
                     )}
 
                     <div style={{ paddingTop: '0.25rem', display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
-                      {onNavigateToAdmin && (
-                        <a
-                          href="/admin"
-                          onClick={(e) => {
-                            if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
-                              e.preventDefault();
-                              setIsUserMenuOpen(false);
-                              onNavigateToAdmin();
-                            }
+                      {onPinLogout && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setIsUserMenuOpen(false);
+                            onPinLogout();
                           }}
                           style={{
                             width: '100%',
                             padding: '0.5rem 0.65rem',
                             borderRadius: '6px',
-                            backgroundColor: '#0f172a',
-                            color: '#ffffff',
+                            backgroundColor: '#fef2f2',
+                            border: '1px solid #fecaca',
+                            color: '#dc2626',
                             fontSize: '0.8rem',
                             fontWeight: 700,
-                            textDecoration: 'none',
+                            cursor: 'pointer',
                             display: 'flex',
                             alignItems: 'center',
                             justifyContent: 'center',
@@ -553,9 +553,9 @@ export const Navbar: React.FC<NavbarProps> = ({
                             boxSizing: 'border-box'
                           }}
                         >
-                          <ShieldCheck size={14} color="#22c55e" />
-                          <span>Visitor Access Admin (/admin)</span>
-                        </a>
+                          <LogOut size={14} />
+                          <span>Logout</span>
+                        </button>
                       )}
                       <div
                         style={{
