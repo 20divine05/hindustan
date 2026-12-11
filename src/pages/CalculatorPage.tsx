@@ -25,7 +25,6 @@ import {
   Scissors,
   Layers,
   Tag,
-  Percent,
   ShieldCheck,
   Sparkles,
   ShoppingBag,
@@ -39,22 +38,17 @@ import type {
   LogType,
   RoundLogOutputUnit,
   RoundLogInputUnitType,
-  RoundLogItem,
-  GirthSlabType
+  RoundLogItem
 } from '../types';
 import { MeasurementTable } from '../components/MeasurementTable';
 import { RoundLogTable } from '../components/RoundLogTable';
 import { RoundLogGirthSorting } from '../components/RoundLogGirthSorting';
 import { RoundLogSlabPricing } from '../components/RoundLogSlabPricing';
 import { ConfirmModal } from '../components/ConfirmModal';
-import { calculateRFT, calculateTotals, calculateSheetAmount, calculateSheetSqft, extractWhatsAppDigits, isCftRftOnlyWood, isRftEligibleWood, isTimberRftBilled, isTimberSqftBilled, resolveSheetRateUnit, resolveSheetWidth, formatValue, sortTimberEntries, groupTimberByWood, calculateRow, getCutLogItemDescription, getCutLogItemSectionHeading, normalizeTeakGrade } from '../utils/calculator';
+import { calculateRFT, calculateTotals, calculateSheetAmount, extractWhatsAppDigits, isCftRftOnlyWood, isTimberRftBilled, isTimberSqftBilled, resolveSheetRateUnit, resolveSheetWidth, formatValue, sortTimberEntries, getCutLogItemDescription, getCutLogItemSectionHeading, normalizeTeakGrade } from '../utils/calculator';
 import {
   calculateRoundLogTotals,
-  getRoundLogUnitConfig,
-  groupRoundLogsBySpeciesAndSlab,
-  computeRoundLogDimensions,
-  reindexRoundLogsPerSpecies,
-  GIRTH_SLAB_LIST
+  groupRoundLogsBySpeciesAndSlab
 } from '../utils/roundLogCalculator';
 import { formatIndianCurrency } from '../utils/indianNumberWords';
 import { exportSheetToCsv } from '../utils/exportCsv';
@@ -206,8 +200,8 @@ const WhatsAppLogo: React.FC<{ size?: number }> = ({ size = 24 }) => (
   </svg>
 );
 
-type CalcWorkflowStep = 1 | 3 | 4 | 5 | 6 | 7 | 11 | 12 | 13 | 15;
-const CALC_STEP_ORDER: CalcWorkflowStep[] = [1, 3, 4, 5, 6, 7, 11, 12, 13, 15];
+type CalcWorkflowStep = 1 | 3 | 4 | 5 | 6 | 7 | 12 | 15;
+const CALC_STEP_ORDER: CalcWorkflowStep[] = [1, 3, 4, 5, 6, 7, 15];
 
 export const CalculatorPage: React.FC<CalculatorPageProps> = ({
   sheetToEdit,
@@ -343,6 +337,8 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
   const [transportationCharges, setTransportationCharges] = useState<number>(seedSheet?.additionalCharges?.transportation || 0);
   const [planingCharges, setPlaningCharges] = useState<number>(seedSheet?.additionalCharges?.planing || 0);
   const [planingRatePerCft, setPlaningRatePerCft] = useState<number>(seedSheet?.additionalCharges?.planingRatePerCft || 0);
+  const [planingInputMode, setPlaningInputMode] = useState<'rate' | 'total'>('rate');
+  const [editingChargeField, setEditingChargeField] = useState<'planing_rate' | 'planing_total' | 'carpentry' | 'transportation' | 'other' | 'gst_base' | null>(null);
   const [sawingCharges, setSawingCharges] = useState<number>(0);
   const [otherCharges, setOtherCharges] = useState<number>(seedSheet?.additionalCharges?.other || 0);
   const [otherChargesLabel, setOtherChargesLabel] = useState<string>(seedSheet?.additionalCharges?.otherLabel || 'Other Charges');
@@ -367,11 +363,8 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
     seedSheet?.customGstTaxableAmount || 0
   );
 
-  const [gstPercent, setGstPercent] = useState<number>(seedSheet?.gstPercent !== undefined ? seedSheet.gstPercent : 0);
+  const [gstPercent, setGstPercent] = useState<number>(seedSheet?.gstPercent !== undefined ? seedSheet.gstPercent : 18);
   const [advanceAmount, setAdvanceAmount] = useState<number>(seedSheet?.advanceAmount || 0);
-  const [isCustomGstRate, setIsCustomGstRate] = useState<boolean>(
-    seedSheet?.gstPercent !== undefined && ![0, 5, 12, 18, 28].includes(seedSheet.gstPercent)
-  );
 
   // Invoice & Dispatch editable fields for Final Invoice
   const [invoiceNo, setInvoiceNo] = useState<string>(
@@ -551,9 +544,7 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
         setTargetPayableAmount('');
       }
       setCustomGstTaxableAmount(sheetToEdit.customGstTaxableAmount || 0);
-      const isCustomRate = sheetToEdit.gstPercent !== undefined && ![0, 5, 12, 18, 28].includes(sheetToEdit.gstPercent);
-      setIsCustomGstRate(isCustomRate);
-      setGstPercent(sheetToEdit.gstPercent !== undefined ? sheetToEdit.gstPercent : 0);
+      setGstPercent(sheetToEdit.gstPercent !== undefined ? sheetToEdit.gstPercent : 18);
       setAdvanceAmount(sheetToEdit.advanceAmount || 0);
       setInvoiceNo(
         sheetToEdit.proformaExportData?.invoiceNo ||
@@ -1004,256 +995,6 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
   // Sorted timber entries according to strict sawmill specifications:
   // Wood Species Grouping -> Width (IN) Ascending -> Length (FT) Descending -> Thickness (IN) Descending
   const sortedItems = useMemo(() => sortTimberEntries(items), [items]);
-  const timberWoodGroups = useMemo(() => groupTimberByWood(items, ratePerCft), [items, ratePerCft]);
-
-
-
-  // In-place editing in Step 13 Preview: automatically re-classifies slab & jumps log to new slab box
-  const handleStep13UpdateRoundLogItem = (
-    itemId: string,
-    field: 'length' | 'girth' | 'girthFt' | 'girthInPart',
-    rawValue: string
-  ) => {
-    const itemIndex = roundLogItems.findIndex((it) => it.id === itemId);
-    if (itemIndex === -1) return;
-
-    const updated = [...roundLogItems];
-    const target = { ...updated[itemIndex] };
-    const parsed = rawValue === '' ? '' : parseFloat(rawValue);
-    const numVal = isNaN(parsed as number) ? '' : parsed;
-    (target as any)[field] = numVal;
-
-    if (field === 'girthFt') {
-      target.girth = typeof numVal === 'number' ? numVal : 0;
-      target.girthFt = typeof numVal === 'number' ? numVal : undefined;
-    } else if (field === 'girthInPart') {
-      target.girthInPart = typeof numVal === 'number' ? numVal : undefined;
-    }
-
-    const g = typeof target.girthFt === 'number' ? target.girthFt : (typeof target.girth === 'number' ? target.girth : 0);
-    const gInP = typeof target.girthInPart === 'number' ? target.girthInPart : 0;
-    const l = typeof target.length === 'number' ? target.length : 0;
-
-    const comp = computeRoundLogDimensions({
-      girth: g,
-      girthInPart: gInP,
-      length: l,
-      pieces: 1,
-      inputUnit: target.inputUnit || roundLogInputUnit,
-      outputUnit: target.outputUnit || roundLogOutputUnit
-    });
-
-    target.volume = comp.volume;
-    target.cft = comp.cft;
-    target.cbm = comp.cbm;
-    target.girthInches = comp.girthInches;
-    target.girthFtInStr = comp.girthFtInStr;
-    target.slabId = comp.slab.id;
-    target.slabLabel = comp.slab.label;
-    target.pieces = 1;
-
-    // Apply rate of the newly assigned girth slab from roundLogSlabRates
-    const wt = target.woodType || 'Mahagony';
-    const rateKey = `${wt}__${comp.slab.id}`;
-    const altKey = `${wt.toUpperCase()}__${comp.slab.id}`;
-    const slabRate = roundLogSlabRates[rateKey] ?? roundLogSlabRates[altKey] ?? (typeof target.rate === 'number' ? target.rate : 0);
-    target.rate = slabRate;
-    target.amount = slabRate > 0 ? Math.round(comp.volume * slabRate * 100) / 100 : 0;
-
-    updated[itemIndex] = target;
-    setRoundLogItems(updated);
-  };
-
-  const handleStep13DeleteRoundLogItem = (itemId: string) => {
-    const updated = roundLogItems.filter((it) => it.id !== itemId);
-    const reindexed = reindexRoundLogsPerSpecies(updated);
-    setRoundLogItems(reindexed);
-  };
-
-  const handleStep13UpdateSlabRate = (woodType: string, slabId: GirthSlabType, rawRate: string) => {
-    const parsed = rawRate === '' ? 0 : parseFloat(rawRate);
-    const r = isNaN(parsed) ? 0 : parsed;
-    const key = `${woodType}__${slabId}`;
-    const nextRates = { ...roundLogSlabRates, [key]: r };
-    setRoundLogSlabRates(nextRates);
-
-    // Synchronize rates and amounts across all items of this species & slab
-    const updated = roundLogItems.map((item) => {
-      const itemWood = item.woodType || 'Mahagony';
-      if (itemWood === woodType && item.slabId === slabId) {
-        const vol = typeof item.volume === 'number' ? item.volume : 0;
-        return {
-          ...item,
-          rate: r,
-          amount: r > 0 ? Math.round(vol * r * 100) / 100 : 0
-        };
-      }
-      return item;
-    });
-    setRoundLogItems(updated);
-  };
-
-  // Handle in-place row editing in Step 8 (Measurements, Pieces, Rates)
-  const handleStep8UpdateItem = (
-    itemId: string,
-    field: keyof MeasurementItem,
-    rawValue: string
-  ) => {
-    const itemIndex = items.findIndex((it) => it.id === itemId);
-    if (itemIndex === -1) return;
-
-    const updated = [...items];
-    const target = { ...updated[itemIndex] };
-
-    if (target.itemCategory === 'plywood' || target.itemCategory === 'ready_board' || (target.woodType && (target.woodType.toUpperCase().includes('PLYWOOD') || target.woodType.toUpperCase().includes('READY')))) {
-      if (field === 'rateUnit') {
-        target.rateUnit = resolveSheetRateUnit(rawValue);
-      } else if (field === 'woodType' || field === 'remarks') {
-        target[field] = rawValue;
-      } else {
-        const parsed = rawValue === '' ? '' : parseFloat(rawValue);
-        (target as any)[field] = isNaN(parsed as number) ? '' : parsed;
-      }
-      const p = typeof target.pieces === 'number' && target.pieces > 0 ? target.pieces : 0;
-      const isPly = Boolean(target.itemCategory === 'plywood' || (target.woodType && target.woodType.toUpperCase().includes('PLYWOOD')));
-      const sheetUnit = resolveSheetRateUnit(target.rateUnit);
-      const r = typeof target.rate === 'number' && target.rate > 0 ? target.rate : 0;
-      const sheetCalc = calculateSheetAmount(isPly, p, r, sheetUnit, target.widthInches, target.boardSize);
-      target.cft = 0;
-      target.sqft = sheetCalc.sqft;
-      target.rateUnit = sheetCalc.rateUnit;
-      target.amount = sheetCalc.amount;
-      updated[itemIndex] = target;
-      setItems(updated);
-      return;
-    }
-
-    if (field === 'woodType' || field === 'remarks') {
-      target[field] = rawValue;
-      if (field === 'woodType') {
-        const wNum = typeof target.widthInches === 'number' ? target.widthInches : 0;
-        const isCftRft = isCftRftOnlyWood(target.woodType);
-        if (isCftRft) {
-          target.rateUnit = 'RFT';
-          target.sqft = 0;
-        } else if (!isRftEligibleWood(target.woodType) && target.rateUnit === 'RFT') {
-          target.rateUnit = wNum >= 7 ? 'SQFT' : 'CFT';
-        }
-        const isRft = isTimberRftBilled(target);
-        const isSqft = isTimberSqftBilled(target);
-        const rftVal = calculateRFT(target.lengthFeet, target.pieces);
-        target.rft = rftVal;
-        const rowRate = typeof target.rate === 'number' && target.rate > 0 ? target.rate : (isRft ? 0 : (isSqft ? 120 : ratePerCft));
-        const mult = isRft ? rftVal : (isSqft ? target.sqft : target.cft);
-        target.amount = Math.round(mult * rowRate * 100) / 100;
-      }
-    } else if (field === 'rateUnit') {
-      const isCftRft = isCftRftOnlyWood(target.woodType);
-      const nextUnit = (rawValue === 'RFT' && isRftEligibleWood(target.woodType))
-        ? 'RFT'
-        : (!isCftRft && rawValue === 'SQFT' ? 'SQFT' : 'CFT');
-      target.rateUnit = nextUnit;
-      const rftVal = calculateRFT(target.lengthFeet, target.pieces);
-      target.rft = rftVal;
-      if (isCftRft) target.sqft = 0;
-      const rowRate = typeof target.rate === 'number' && target.rate > 0 ? target.rate : (nextUnit === 'RFT' ? 0 : (nextUnit === 'SQFT' ? 120 : ratePerCft));
-      const mult = nextUnit === 'RFT' ? rftVal : (nextUnit === 'SQFT' ? target.sqft : target.cft);
-      target.amount = Math.round(mult * rowRate * 100) / 100;
-    } else {
-      const parsed = rawValue === '' ? '' : parseFloat(rawValue);
-      (target as any)[field] = isNaN(parsed as number) ? '' : parsed;
-
-      // Recalculate row
-      const calc = calculateRow(
-        target.lengthFeet,
-        target.widthInches,
-        target.thicknessInches,
-        target.pieces,
-        businessSettings?.sqftFormulaType
-      );
-      const isCftRft = isCftRftOnlyWood(target.woodType);
-      target.cft = calc.cft;
-      target.sqft = isCftRft ? 0 : calc.sqft;
-      const rftVal = calculateRFT(target.lengthFeet, target.pieces);
-      target.rft = rftVal;
-
-      const wNum = typeof target.widthInches === 'number' ? target.widthInches : 0;
-      const keepRft = isTimberRftBilled(target);
-      if (field === 'widthInches' && !keepRft && !isCftRft) {
-        if (wNum >= 7) {
-          target.rateUnit = 'SQFT';
-          if (!target.rate || target.rate === ratePerCft) {
-            target.rate = 120;
-          }
-        } else if (wNum > 0 && wNum < 7) {
-          target.rateUnit = 'CFT';
-          if (target.rate === 120) {
-            target.rate = ratePerCft;
-          }
-        }
-      }
-
-      const isRft = isTimberRftBilled(target);
-      const isSqft = isTimberSqftBilled(target);
-      const defaultRowRate = isRft ? 0 : (isSqft ? 120 : ratePerCft);
-      const rowRate = typeof target.rate === 'number' && target.rate > 0 ? target.rate : defaultRowRate;
-      const multiplier = isRft ? rftVal : (isSqft ? calc.sqft : calc.cft);
-      target.amount = Math.round(multiplier * rowRate * 100) / 100;
-    }
-
-    updated[itemIndex] = target;
-    setItems(updated);
-  };
-
-  // Delete row in Step 8
-  const handleStep8DeleteRow = (itemId: string) => {
-    const updated = items.filter((it) => it.id !== itemId);
-    const reindexed = updated.map((it, idx) => ({ ...it, serialNumber: idx + 1 }));
-    setItems(reindexed);
-  };
-
-  // Add row to a specific wood species in Step 8
-  const handleStep8AddRow = (woodType: string) => {
-    const wtUpper = (woodType || '').toUpperCase();
-    const isPly = wtUpper.includes('PLYWOOD');
-    const isReady = wtUpper.includes('READY');
-    const isCftRft = isCftRftOnlyWood(woodType);
-    const newRow: MeasurementItem = (isPly || isReady)
-      ? {
-          id: generateId(),
-          serialNumber: items.length + 1,
-          itemCategory: isPly ? 'plywood' : 'ready_board',
-          brand: isPly ? 'Red Tag' : 'Mine Gold',
-          boardSize: isReady ? '8 × 12' : undefined,
-          lengthFeet: 8,
-          widthInches: isPly ? 4 : 12,
-          thicknessInches: 0,
-          pieces: 1,
-          cft: 0,
-          sqft: isPly ? 32 : 8,
-          rate: 0,
-          rateUnit: 'PCS',
-          amount: 0,
-          woodType: isPly
-            ? (wtUpper.includes('34') ? 'Plywoods(34kg)' : 'Plywoods(30kg)')
-            : (wtUpper.includes('34') ? 'ReadyBoards(34kg)' : 'ReadyBoards(30kg)')
-        }
-      : {
-          id: generateId(),
-          serialNumber: items.length + 1,
-          lengthFeet: '',
-          widthInches: '',
-          thicknessInches: '',
-          pieces: 1,
-          cft: 0,
-          sqft: 0,
-          rate: isCftRft ? 0 : ratePerCft,
-          rateUnit: isCftRft ? 'RFT' : 'CFT',
-          amount: 0,
-          woodType: woodType || 'SILVER WOOD'
-        };
-    setItems([...items, newRow]);
-  };
 
   // Build unified live sheet payload so Calculator, Saved Sheets, and Measurement Sheet PDF always stay in sync
   const buildLiveSheetDraft = (draftItems: MeasurementItem[]): Partial<MeasurementSheet> => {
@@ -1641,6 +1382,23 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
     try {
       isConfirmedRef.current = confirmed;
       await handleSave();
+      if (confirmed) {
+        setCurrentStep(12);
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      } else {
+        handleNewCleanSheet();
+      }
+    } finally {
+      setIsFinalizingStatus(false);
+    }
+  };
+
+  const handleCompleteConfirmedDiscount = async () => {
+    if (isFinalizingStatus) return;
+    setIsFinalizingStatus(true);
+    try {
+      isConfirmedRef.current = true;
+      await handleSave();
       handleNewCleanSheet();
     } finally {
       setIsFinalizingStatus(false);
@@ -1728,8 +1486,7 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
     setTargetPayableAmount('');
     setDiscountType('rupees');
     setCustomGstTaxableAmount(0);
-    setIsCustomGstRate(false);
-    setGstPercent(0);
+    setGstPercent(18);
     setAdvanceAmount(0);
     setVoucherType('sales');
     setWhatsAppPhoneInput('');
@@ -3504,265 +3261,412 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
           <div className="card calc-step-card">
             {/* 1. Plaining & Milling Charges */}
             <div className="calc-charge-card" style={{ marginBottom: '0.65rem' }}>
-              <h3 style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.98rem', fontWeight: 800, color: 'var(--text-main)', margin: '0 0 0.55rem' }}>
-                <Sparkles size={16} color="var(--primary-600)" /> Plaining &amp; Milling Charges
-              </h3>
-
-              {/* Compact Rate per CFT */}
-              <div style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', marginBottom: '0.5rem' }}>
-                <div style={{ position: 'relative', flex: 1 }}>
-                  <span style={{ position: 'absolute', left: '10px', top: '50%', transform: 'translateY(-50%)', fontWeight: 700, fontSize: '0.95rem', color: 'var(--text-muted)' }}>
-                    ₹
-                  </span>
-                  <input
-                    type="number"
-                    step="any"
-                    className="calc-prefixed-input"
-                    placeholder={`Rate per ${activeVolumeUnit}`}
-                    value={planingRatePerCft === 0 ? '' : planingRatePerCft}
-                    onChange={(e) => {
-                      const rate = Math.max(0, parseFloat(e.target.value) || 0);
-                      setPlaningRatePerCft(rate);
-                      const calculated = Math.round(activeTotalVolume * rate * 100) / 100;
-                      setPlaningCharges(calculated);
-                    }}
-                    style={{ width: '100%', fontSize: '1.05rem', fontWeight: 700, borderRadius: '8px', border: '1.5px solid var(--border-medium)' }}
-                  />
-                </div>
-                <span style={{ fontSize: '0.85rem', fontWeight: 600, color: 'var(--text-secondary)', whiteSpace: 'nowrap' }}>
-                  / {activeVolumeUnit}
+              <button
+                type="button"
+                onClick={() => setPlaningInputMode((prev) => (prev === 'rate' ? 'total' : 'rate'))}
+                style={{
+                  width: '100%',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: '0.5rem',
+                  background: 'none',
+                  border: 'none',
+                  padding: 0,
+                  margin: '0 0 0.55rem',
+                  cursor: 'pointer',
+                  textAlign: 'left'
+                }}
+              >
+                <span style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.98rem', fontWeight: 800, color: 'var(--text-main)' }}>
+                  <Sparkles size={16} color="var(--primary-600)" /> Plaining &amp; Milling Charges
                 </span>
-              </div>
-
-              {/* Compact Volume & Rate info */}
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', background: 'var(--primary-50, #f8f6f0)', border: '1px solid var(--border-light)', borderRadius: '6px', padding: '0.35rem 0.65rem', marginBottom: '0.5rem' }}>
-                <span style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', fontWeight: 600 }}>
-                  Total Timber Volume:
-                </span>
-                <span style={{ fontSize: '0.84rem', fontWeight: 700, fontFamily: 'var(--font-mono, monospace)', color: 'var(--primary-800)' }}>
-                  {activeTotalVolume > 0 ? activeTotalVolume.toFixed(3) : '0.000'} {activeVolumeUnit}
-                </span>
-              </div>
-
-              {/* Total Planing Charges */}
-              <div style={{ position: 'relative', width: '100%' }}>
-                <span style={{ position: 'absolute', left: '10px', top: '50%', transform: 'translateY(-50%)', fontWeight: 700, fontSize: '1.05rem', color: 'var(--text-muted)' }}>
-                  ₹
-                </span>
-                <input
-                  type="number"
-                  className="calc-prefixed-input"
-                  placeholder="Total Plaining Charges"
-                  value={planingCharges === 0 ? '' : planingCharges}
-                  onChange={(e) => {
-                    const val = Math.max(0, Number(e.target.value) || 0);
-                    setPlaningCharges(val);
-                    if (activeTotalVolume > 0 && val > 0) {
-                      setPlaningRatePerCft(Math.round((val / activeTotalVolume) * 100) / 100);
-                    } else if (val === 0) {
-                      setPlaningRatePerCft(0);
-                    }
+                <span
+                  style={{
+                    fontSize: '0.72rem',
+                    fontWeight: 800,
+                    padding: '2px 8px',
+                    borderRadius: '9999px',
+                    backgroundColor: '#eff6ff',
+                    color: '#1d4ed8',
+                    border: '1px solid #bfdbfe',
+                    whiteSpace: 'nowrap'
                   }}
-                  style={{ width: '100%', fontSize: '1.15rem', fontWeight: 700, borderRadius: '8px', border: '1.5px solid var(--border-medium)' }}
-                />
-              </div>
+                >
+                  {planingInputMode === 'rate' ? `Rate / ${activeVolumeUnit} ⇄` : 'Total ₹ ⇄'}
+                </span>
+              </button>
+
+              {planingInputMode === 'rate' ? (
+                <>
+                  {/* Compact Rate per CFT */}
+                  {planingRatePerCft > 0 && editingChargeField !== 'planing_rate' ? (
+                    <button
+                      type="button"
+                      onClick={() => setEditingChargeField('planing_rate')}
+                      style={{
+                        width: '100%',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: '0.5rem',
+                        padding: '0.65rem 0.85rem',
+                        marginBottom: '0.5rem',
+                        borderRadius: '8px',
+                        border: '1.5px solid var(--border-medium)',
+                        backgroundColor: 'var(--bg-subtle, #f8fafc)',
+                        cursor: 'pointer',
+                        textAlign: 'left'
+                      }}
+                    >
+                      <span style={{ fontSize: '0.9rem', fontWeight: 700, color: 'var(--text-secondary)' }}>
+                        Rate per {activeVolumeUnit}
+                      </span>
+                      <span style={{ fontSize: '1.05rem', fontWeight: 800, color: 'var(--text-main)', fontFamily: 'var(--font-mono, monospace)' }}>
+                        ₹{planingRatePerCft} / {activeVolumeUnit}
+                      </span>
+                    </button>
+                  ) : (
+                    <div style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', marginBottom: '0.5rem' }}>
+                      <div style={{ position: 'relative', flex: 1 }}>
+                        <span style={{ position: 'absolute', left: '10px', top: '50%', transform: 'translateY(-50%)', fontWeight: 700, fontSize: '0.95rem', color: 'var(--text-muted)' }}>
+                          ₹
+                        </span>
+                        <input
+                          type="number"
+                          step="any"
+                          autoFocus={editingChargeField === 'planing_rate'}
+                          className="calc-prefixed-input"
+                          placeholder={`Rate per ${activeVolumeUnit}`}
+                          value={planingRatePerCft === 0 ? '' : planingRatePerCft}
+                          onFocus={() => setEditingChargeField('planing_rate')}
+                          onBlur={() => setEditingChargeField((prev) => (prev === 'planing_rate' ? null : prev))}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              setEditingChargeField(null);
+                            }
+                          }}
+                          onChange={(e) => {
+                            const rate = Math.max(0, parseFloat(e.target.value) || 0);
+                            setPlaningRatePerCft(rate);
+                            const calculated = Math.round(activeTotalVolume * rate * 100) / 100;
+                            setPlaningCharges(calculated);
+                          }}
+                          style={{ width: '100%', fontSize: '1.05rem', fontWeight: 700, borderRadius: '8px', border: '1.5px solid var(--border-medium)' }}
+                        />
+                      </div>
+                      <span style={{ fontSize: '0.85rem', fontWeight: 600, color: 'var(--text-secondary)', whiteSpace: 'nowrap' }}>
+                        / {activeVolumeUnit}
+                      </span>
+                    </div>
+                  )}
+
+                  {/* Compact Volume & Calculated Plaining info */}
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', background: 'var(--primary-50, #f8f6f0)', border: '1px solid var(--border-light)', borderRadius: '6px', padding: '0.35rem 0.65rem' }}>
+                    <span style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', fontWeight: 600 }}>
+                      Total Timber Volume:
+                    </span>
+                    <span style={{ fontSize: '0.84rem', fontWeight: 700, fontFamily: 'var(--font-mono, monospace)', color: 'var(--primary-800)' }}>
+                      {activeTotalVolume > 0 ? activeTotalVolume.toFixed(3) : '0.000'} {activeVolumeUnit}
+                      {planingCharges > 0 ? ` • ₹${formatIndianCurrency(planingCharges)}` : ''}
+                    </span>
+                  </div>
+                </>
+              ) : (
+                /* Total Planing Charges */
+                planingCharges > 0 && editingChargeField !== 'planing_total' ? (
+                  <button
+                    type="button"
+                    onClick={() => setEditingChargeField('planing_total')}
+                    style={{
+                      width: '100%',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: '0.5rem',
+                      padding: '0.65rem 0.85rem',
+                      borderRadius: '8px',
+                      border: '1.5px solid var(--border-medium)',
+                      backgroundColor: 'var(--bg-subtle, #f8fafc)',
+                      cursor: 'pointer',
+                      textAlign: 'left'
+                    }}
+                  >
+                    <span style={{ fontSize: '0.9rem', fontWeight: 700, color: 'var(--text-secondary)' }}>
+                      Total Plaining Charges
+                    </span>
+                    <span style={{ fontSize: '1.08rem', fontWeight: 800, color: 'var(--text-main)', fontFamily: 'var(--font-mono, monospace)' }}>
+                      ₹{formatIndianCurrency(planingCharges)}
+                    </span>
+                  </button>
+                ) : (
+                  <div style={{ position: 'relative', width: '100%' }}>
+                    <span style={{ position: 'absolute', left: '10px', top: '50%', transform: 'translateY(-50%)', fontWeight: 700, fontSize: '1.05rem', color: 'var(--text-muted)' }}>
+                      ₹
+                    </span>
+                    <input
+                      type="number"
+                      autoFocus={editingChargeField === 'planing_total'}
+                      className="calc-prefixed-input"
+                      placeholder="Total Plaining Charges"
+                      value={planingCharges === 0 ? '' : planingCharges}
+                      onFocus={() => setEditingChargeField('planing_total')}
+                      onBlur={() => setEditingChargeField((prev) => (prev === 'planing_total' ? null : prev))}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          setEditingChargeField(null);
+                        }
+                      }}
+                      onChange={(e) => {
+                        const val = Math.max(0, Number(e.target.value) || 0);
+                        setPlaningCharges(val);
+                        if (activeTotalVolume > 0 && val > 0) {
+                          setPlaningRatePerCft(Math.round((val / activeTotalVolume) * 100) / 100);
+                        } else if (val === 0) {
+                          setPlaningRatePerCft(0);
+                        }
+                      }}
+                      style={{ width: '100%', fontSize: '1.15rem', fontWeight: 700, borderRadius: '8px', border: '1.5px solid var(--border-medium)' }}
+                    />
+                  </div>
+                )
+              )}
             </div>
 
             {/* 2. Carpentry & Woodworking */}
             <div className="calc-charge-card" style={{ marginBottom: '0.65rem' }}>
-              <h3 style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.98rem', fontWeight: 800, color: 'var(--text-main)', margin: '0 0 0.55rem' }}>
-                <Scissors size={16} color="var(--primary-600)" /> Carpentry &amp; Woodworking
-              </h3>
-              <div style={{ position: 'relative', width: '100%' }}>
-                <span style={{ position: 'absolute', left: '10px', top: '50%', transform: 'translateY(-50%)', fontWeight: 700, fontSize: '1.05rem', color: 'var(--text-muted)' }}>
-                  ₹
-                </span>
-                <input
-                  type="number"
-                  className="calc-prefixed-input"
-                  placeholder="Carpentry Charges"
-                  value={carpentryCharges === 0 ? '' : carpentryCharges}
-                  onChange={(e) => setCarpentryCharges(Math.max(0, Number(e.target.value) || 0))}
-                  style={{ width: '100%', fontSize: '1.15rem', fontWeight: 700, borderRadius: '8px', border: '1.5px solid var(--border-medium)' }}
-                />
-              </div>
-            </div>
-
-            {/* 3. Transportation & Delivery */}
-            <div className="calc-charge-card" style={{ marginBottom: '0.65rem' }}>
-              <h3 style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.98rem', fontWeight: 800, color: 'var(--text-main)', margin: '0 0 0.55rem' }}>
-                <Truck size={16} color="var(--primary-600)" /> Transportation &amp; Delivery
-              </h3>
-              <div style={{ position: 'relative', width: '100%' }}>
-                <span style={{ position: 'absolute', left: '10px', top: '50%', transform: 'translateY(-50%)', fontWeight: 700, fontSize: '1.05rem', color: 'var(--text-muted)' }}>
-                  ₹
-                </span>
-                <input
-                  type="number"
-                  className="calc-prefixed-input"
-                  placeholder="Transportation Charges"
-                  value={transportationCharges === 0 ? '' : transportationCharges}
-                  onChange={(e) => setTransportationCharges(Math.max(0, Number(e.target.value) || 0))}
-                  style={{ width: '100%', fontSize: '1.15rem', fontWeight: 700, borderRadius: '8px', border: '1.5px solid var(--border-medium)' }}
-                />
-              </div>
-            </div>
-
-            {/* 4. Other Miscellaneous Charges */}
-            <div className="calc-charge-card" style={{ marginBottom: '0.65rem' }}>
-              <h3 style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.98rem', fontWeight: 800, color: 'var(--text-main)', margin: '0 0 0.55rem' }}>
-                <Layers size={16} color="var(--primary-600)" /> Other Miscellaneous Charges
-              </h3>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem', width: '100%' }}>
+              {carpentryCharges > 0 && editingChargeField !== 'carpentry' ? (
+                <button
+                  type="button"
+                  onClick={() => setEditingChargeField('carpentry')}
+                  style={{
+                    width: '100%',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: '0.5rem',
+                    padding: '0.65rem 0.85rem',
+                    borderRadius: '8px',
+                    border: '1.5px solid var(--border-medium)',
+                    backgroundColor: 'var(--bg-subtle, #f8fafc)',
+                    cursor: 'pointer',
+                    textAlign: 'left'
+                  }}
+                >
+                  <span style={{ fontSize: '0.9rem', fontWeight: 700, color: 'var(--text-secondary)' }}>
+                    Carpentry Charges
+                  </span>
+                  <span style={{ fontSize: '1.08rem', fontWeight: 800, color: 'var(--text-main)', fontFamily: 'var(--font-mono, monospace)' }}>
+                    ₹{formatIndianCurrency(carpentryCharges)}
+                  </span>
+                </button>
+              ) : (
                 <div style={{ position: 'relative', width: '100%' }}>
                   <span style={{ position: 'absolute', left: '10px', top: '50%', transform: 'translateY(-50%)', fontWeight: 700, fontSize: '1.05rem', color: 'var(--text-muted)' }}>
                     ₹
                   </span>
                   <input
                     type="number"
+                    autoFocus={editingChargeField === 'carpentry'}
                     className="calc-prefixed-input"
-                    placeholder="Other Charges Amount"
-                    value={otherCharges === 0 ? '' : otherCharges}
-                    onChange={(e) => setOtherCharges(Math.max(0, Number(e.target.value) || 0))}
+                    placeholder="Carpentry Charges"
+                    value={carpentryCharges === 0 ? '' : carpentryCharges}
+                    onFocus={() => setEditingChargeField('carpentry')}
+                    onBlur={() => setEditingChargeField((prev) => (prev === 'carpentry' ? null : prev))}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        setEditingChargeField(null);
+                      }
+                    }}
+                    onChange={(e) => setCarpentryCharges(Math.max(0, Number(e.target.value) || 0))}
                     style={{ width: '100%', fontSize: '1.15rem', fontWeight: 700, borderRadius: '8px', border: '1.5px solid var(--border-medium)' }}
                   />
-                </div>
-
-                <div>
-                  <input
-                    type="text"
-                    placeholder="Charge description (e.g. Loading / Unloading)"
-                    value={otherChargesLabel}
-                    onChange={(e) => setOtherChargesLabel(e.target.value)}
-                    style={{ width: '100%', fontSize: '0.88rem', fontWeight: 600, padding: '0.4rem 0.65rem', borderRadius: '6px', border: '1px solid var(--border-medium)', boxSizing: 'border-box' }}
-                  />
-                </div>
-              </div>
-            </div>
-
-            {/* Quick Running Total Banner */}
-            <div style={{ background: 'var(--bg-card)', padding: '0.45rem 0.75rem', borderRadius: '8px', border: '1px dashed var(--primary-300)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.4rem', maxWidth: '640px', margin: '0 auto', width: '100%' }}>
-              <span style={{ fontSize: '0.84rem', color: 'var(--text-muted)' }}>
-                Timber Subtotal: <strong style={{ color: 'var(--text-main)', fontWeight: 700 }}>₹{formatIndianCurrency(activeTimberSubtotal)}</strong>
-              </span>
-              <strong style={{ fontSize: '0.88rem', color: 'var(--primary-800)', fontWeight: 700 }}>
-                Total Charges: ₹{formatIndianCurrency(planingCharges + carpentryCharges + transportationCharges + otherCharges)}
-              </strong>
-            </div>
-          </div>
-        )}
-
-        {/* =========================================================================
-            STEP 11: GST TAX (WITH IMAGE)
-            ========================================================================= */}
-        {currentStep === 11 && (
-          <div className="card calc-step-card">
-            {/* Visual Service Banner */}
-            <div className="calc-service-banner">
-              <img
-                src="https://images.unsplash.com/photo-1554224155-6726b3ff858f?auto=format&fit=crop&w=640&q=65"
-                alt="GST Tax Calculation"
-                loading="lazy"
-                decoding="async"
-                onError={(e) => { e.currentTarget.style.display = 'none'; }}
-              />
-              <div className="calc-service-banner-overlay">
-                <span className="calc-service-banner-tag">
-                  <Percent size={12} /> Tax Compliance &amp; Invoicing
-                </span>
-                <h3 className="calc-service-banner-title">Goods &amp; Services Tax (GST)</h3>
-              </div>
-            </div>
-
-            {/* Input Card */}
-            <div className="calc-charge-card">
-              {/* Taxable Base Amount input */}
-              <div style={{ position: 'relative', width: '100%', marginBottom: '0.5rem' }}>
-                <span style={{ position: 'absolute', left: '10px', top: '50%', transform: 'translateY(-50%)', fontWeight: 700, fontSize: '1.05rem', color: 'var(--text-muted)' }}>
-                  ₹
-                </span>
-                <input
-                  type="number"
-                  className="calc-prefixed-input"
-                  placeholder={formatIndianCurrency(subtotalWithCharges)}
-                  value={customGstTaxableAmount === 0 ? '' : customGstTaxableAmount}
-                  onChange={(e) => setCustomGstTaxableAmount(Math.max(0, Number(e.target.value) || 0))}
-                  style={{ width: '100%', fontSize: '1.15rem', fontWeight: 700, borderRadius: '8px', border: '1.5px solid var(--border-medium)' }}
-                />
-              </div>
-
-              {/* GST Rate Selection Title & Buttons */}
-              <div>
-                <label style={{ fontSize: '0.82rem', fontWeight: 700, color: 'var(--text-secondary)', marginBottom: '0.35rem', display: 'block' }}>
-                  Select GST Rate:
-                </label>
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(60px, 1fr))', gap: '0.35rem' }}>
-                  {[0, 5, 12, 18, 28].map((rate) => (
-                    <button
-                      key={rate}
-                      type="button"
-                      onClick={() => {
-                        setIsCustomGstRate(false);
-                        setGstPercent(rate);
-                      }}
-                      className="btn"
-                      style={{
-                        padding: '0.4rem 0.35rem',
-                        fontSize: '0.92rem',
-                        fontWeight: 700,
-                        borderRadius: '6px',
-                        backgroundColor: (!isCustomGstRate && gstPercent === rate) ? 'var(--primary-800, #1e3a8a)' : 'var(--bg-card)',
-                        color: (!isCustomGstRate && gstPercent === rate) ? '#ffffff' : 'var(--text-main)',
-                        borderColor: (!isCustomGstRate && gstPercent === rate) ? 'var(--primary-800)' : 'var(--border-medium)'
-                      }}
-                    >
-                      {rate}%
-                    </button>
-                  ))}
-                  <button
-                    type="button"
-                    onClick={() => setIsCustomGstRate(!isCustomGstRate)}
-                    className="btn"
-                    style={{
-                      padding: '0.4rem 0.35rem',
-                      fontSize: '0.88rem',
-                      fontWeight: 700,
-                      borderRadius: '6px',
-                      backgroundColor: isCustomGstRate ? 'var(--primary-800, #1e3a8a)' : 'var(--bg-card)',
-                      color: isCustomGstRate ? '#ffffff' : 'var(--text-main)',
-                      borderColor: isCustomGstRate ? 'var(--primary-800)' : 'var(--border-medium)'
-                    }}
-                  >
-                    {isCustomGstRate ? `${gstPercent}%` : 'Custom'}
-                  </button>
-                </div>
-              </div>
-
-              {/* Custom GST % Input Field */}
-              {isCustomGstRate && (
-                <div style={{ padding: '0.45rem 0.65rem', background: 'var(--bg-subtle)', borderRadius: '6px', border: '1px solid var(--primary-400)', display: 'flex', alignItems: 'center', gap: '0.5rem', marginTop: '0.4rem' }}>
-                  <span style={{ fontSize: '0.82rem', fontWeight: 700, color: 'var(--text-main)' }}>Enter Custom GST %:</span>
-                  <input
-                    type="number"
-                    step="0.1"
-                    min="0"
-                    max="100"
-                    value={gstPercent}
-                    onChange={(e) => setGstPercent(Math.max(0, Number(e.target.value) || 0))}
-                    style={{ width: '75px', fontWeight: 700, fontSize: '0.95rem', textAlign: 'center', padding: '0.3rem 0.4rem', borderRadius: '4px', border: '1px solid var(--border-medium)' }}
-                  />
-                  <span style={{ fontSize: '0.82rem', fontWeight: 700, color: 'var(--text-muted)' }}>%</span>
                 </div>
               )}
             </div>
 
+            {/* 3. Transportation & Delivery */}
+            <div className="calc-charge-card" style={{ marginBottom: '0.65rem' }}>
+              {transportationCharges > 0 && editingChargeField !== 'transportation' ? (
+                <button
+                  type="button"
+                  onClick={() => setEditingChargeField('transportation')}
+                  style={{
+                    width: '100%',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: '0.5rem',
+                    padding: '0.65rem 0.85rem',
+                    borderRadius: '8px',
+                    border: '1.5px solid var(--border-medium)',
+                    backgroundColor: 'var(--bg-subtle, #f8fafc)',
+                    cursor: 'pointer',
+                    textAlign: 'left'
+                  }}
+                >
+                  <span style={{ fontSize: '0.9rem', fontWeight: 700, color: 'var(--text-secondary)' }}>
+                    Transportation Charges
+                  </span>
+                  <span style={{ fontSize: '1.08rem', fontWeight: 800, color: 'var(--text-main)', fontFamily: 'var(--font-mono, monospace)' }}>
+                    ₹{formatIndianCurrency(transportationCharges)}
+                  </span>
+                </button>
+              ) : (
+                <div style={{ position: 'relative', width: '100%' }}>
+                  <span style={{ position: 'absolute', left: '10px', top: '50%', transform: 'translateY(-50%)', fontWeight: 700, fontSize: '1.05rem', color: 'var(--text-muted)' }}>
+                    ₹
+                  </span>
+                  <input
+                    type="number"
+                    autoFocus={editingChargeField === 'transportation'}
+                    className="calc-prefixed-input"
+                    placeholder="Transportation Charges"
+                    value={transportationCharges === 0 ? '' : transportationCharges}
+                    onFocus={() => setEditingChargeField('transportation')}
+                    onBlur={() => setEditingChargeField((prev) => (prev === 'transportation' ? null : prev))}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        setEditingChargeField(null);
+                      }
+                    }}
+                    onChange={(e) => setTransportationCharges(Math.max(0, Number(e.target.value) || 0))}
+                    style={{ width: '100%', fontSize: '1.15rem', fontWeight: 700, borderRadius: '8px', border: '1.5px solid var(--border-medium)' }}
+                  />
+                </div>
+              )}
+            </div>
+
+            {/* 4. Other Miscellaneous Charges */}
+            <div className="calc-charge-card" style={{ marginBottom: '0.65rem' }}>
+              {otherCharges > 0 && editingChargeField !== 'other' ? (
+                <button
+                  type="button"
+                  onClick={() => setEditingChargeField('other')}
+                  style={{
+                    width: '100%',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: '0.5rem',
+                    padding: '0.65rem 0.85rem',
+                    borderRadius: '8px',
+                    border: '1.5px solid var(--border-medium)',
+                    backgroundColor: 'var(--bg-subtle, #f8fafc)',
+                    cursor: 'pointer',
+                    textAlign: 'left'
+                  }}
+                >
+                  <span style={{ fontSize: '0.9rem', fontWeight: 700, color: 'var(--text-secondary)' }}>
+                    Other Charges
+                  </span>
+                  <span style={{ fontSize: '1.08rem', fontWeight: 800, color: 'var(--text-main)', fontFamily: 'var(--font-mono, monospace)' }}>
+                    ₹{formatIndianCurrency(otherCharges)}
+                  </span>
+                </button>
+              ) : (
+                <div style={{ position: 'relative', width: '100%' }}>
+                  <span style={{ position: 'absolute', left: '10px', top: '50%', transform: 'translateY(-50%)', fontWeight: 700, fontSize: '1.05rem', color: 'var(--text-muted)' }}>
+                    ₹
+                  </span>
+                  <input
+                    type="number"
+                    autoFocus={editingChargeField === 'other'}
+                    className="calc-prefixed-input"
+                    placeholder="Other Charges Amount"
+                    value={otherCharges === 0 ? '' : otherCharges}
+                    onFocus={() => setEditingChargeField('other')}
+                    onBlur={() => setEditingChargeField((prev) => (prev === 'other' ? null : prev))}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        setEditingChargeField(null);
+                      }
+                    }}
+                    onChange={(e) => setOtherCharges(Math.max(0, Number(e.target.value) || 0))}
+                    style={{ width: '100%', fontSize: '1.15rem', fontWeight: 700, borderRadius: '8px', border: '1.5px solid var(--border-medium)' }}
+                  />
+                </div>
+              )}
+            </div>
+
+            {/* 5. GST (18%) */}
+            <div className="calc-charge-card" style={{ marginBottom: '0.65rem' }}>
+              {customGstTaxableAmount > 0 && editingChargeField !== 'gst_base' ? (
+                <button
+                  type="button"
+                  onClick={() => setEditingChargeField('gst_base')}
+                  style={{
+                    width: '100%',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: '0.5rem',
+                    padding: '0.65rem 0.85rem',
+                    marginBottom: '0.5rem',
+                    borderRadius: '8px',
+                    border: '1.5px solid var(--border-medium)',
+                    backgroundColor: 'var(--bg-subtle, #f8fafc)',
+                    cursor: 'pointer',
+                    textAlign: 'left'
+                  }}
+                >
+                  <span style={{ fontSize: '0.9rem', fontWeight: 700, color: 'var(--text-secondary)' }}>
+                    GST Taxable Base
+                  </span>
+                  <span style={{ fontSize: '1.08rem', fontWeight: 800, color: 'var(--text-main)', fontFamily: 'var(--font-mono, monospace)' }}>
+                    ₹{formatIndianCurrency(customGstTaxableAmount)}
+                  </span>
+                </button>
+              ) : (
+                <div style={{ position: 'relative', width: '100%', marginBottom: '0.5rem' }}>
+                  <span style={{ position: 'absolute', left: '10px', top: '50%', transform: 'translateY(-50%)', fontWeight: 700, fontSize: '1.05rem', color: 'var(--text-muted)' }}>
+                    ₹
+                  </span>
+                  <input
+                    type="number"
+                    autoFocus={editingChargeField === 'gst_base'}
+                    className="calc-prefixed-input"
+                    placeholder={`GST Taxable Base (${formatIndianCurrency(subtotalWithCharges)})`}
+                    value={customGstTaxableAmount === 0 ? '' : customGstTaxableAmount}
+                    onFocus={() => setEditingChargeField('gst_base')}
+                    onBlur={() => setEditingChargeField((prev) => (prev === 'gst_base' ? null : prev))}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        setEditingChargeField(null);
+                      }
+                    }}
+                    onChange={(e) => setCustomGstTaxableAmount(Math.max(0, Number(e.target.value) || 0))}
+                    style={{ width: '100%', fontSize: '1.15rem', fontWeight: 700, borderRadius: '8px', border: '1.5px solid var(--border-medium)' }}
+                  />
+                </div>
+              )}
+
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', background: 'var(--primary-50, #f8f6f0)', border: '1px solid var(--border-light)', borderRadius: '6px', padding: '0.35rem 0.65rem' }}>
+                <span style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', fontWeight: 600 }}>
+                  Taxable Base: <strong style={{ color: 'var(--text-main)' }}>₹{formatIndianCurrency(gstTaxableBase)}</strong>
+                </span>
+                <span style={{ fontSize: '0.84rem', fontWeight: 700, fontFamily: 'var(--font-mono, monospace)', color: 'var(--primary-800)' }}>
+                  GST ({gstPercent}%): +₹{formatIndianCurrency(gstAmount)}
+                </span>
+              </div>
+            </div>
+
             {/* Quick Running Total Banner */}
-            <div style={{ background: 'var(--bg-card)', padding: '0.45rem 0.75rem', borderRadius: '8px', border: '1px dashed var(--primary-300)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.4rem', maxWidth: '640px', margin: '0 auto', width: '100%' }}>
-              <span style={{ fontSize: '0.84rem', color: 'var(--text-muted)' }}>
-                Taxable Base: <strong style={{ color: 'var(--text-main)', fontWeight: 700 }}>₹{formatIndianCurrency(gstTaxableBase)}</strong>
+            <div style={{ background: 'var(--bg-card)', padding: '0.5rem 0.75rem', borderRadius: '8px', border: '1px dashed var(--primary-300)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.4rem', maxWidth: '640px', margin: '0 auto', width: '100%' }}>
+              <span style={{ fontSize: '0.82rem', color: 'var(--text-muted)' }}>
+                Timber: <strong style={{ color: 'var(--text-main)', fontWeight: 700 }}>₹{formatIndianCurrency(activeTimberSubtotal)}</strong>
+                {additionalChargesTotal > 0 ? (
+                  <> + Charges: <strong style={{ color: 'var(--text-main)', fontWeight: 700 }}>₹{formatIndianCurrency(additionalChargesTotal)}</strong></>
+                ) : null}
               </span>
-              <strong style={{ fontSize: '0.88rem', color: 'var(--primary-800)', fontWeight: 700 }}>
-                GST ({gstPercent}%): +₹{formatIndianCurrency(gstAmount)}
+              <strong style={{ fontSize: '0.92rem', color: 'var(--primary-800)', fontWeight: 800 }}>
+                Total (with Tax): ₹{formatIndianCurrency(totalBeforeDiscount)}
               </strong>
             </div>
           </div>
@@ -4036,797 +3940,6 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
         )}
 
         {/* =========================================================================
-            STEP 13: ORDER / SORTING OF TIMBER ENTRIES
-            Width (IN) - Ascending, Thickness (IN) - Descending, Length (FT) - Descending
-            ========================================================================= */}
-        {currentStep === 13 && (
-          <div className="card calc-step-card">
-            <div className="calc-step-header">
-              <h3 className="calc-step-title">
-                <Layers size={17} color="var(--primary-600)" /> {logType === 'round' ? 'Round Log Species & Dimension Sorting' : 'Timber Species & Mill Dimension Sorting'}
-              </h3>
-              <p className="calc-step-desc">
-                {logType === 'round'
-                  ? <span>Entries grouped by <strong>Wood Species</strong> for round log tally ({roundLogOutputUnit})</span>
-                  : <span>Entries grouped by <strong>Wood Species</strong>, then sorted strictly by <strong>Width Ascending</strong> and <strong>Length Descending</strong> for saw mill tally</span>}
-              </p>
-            </div>
-
-            {logType === 'round' ? (
-              roundLogItems.length === 0 ? (
-                <div style={{ textAlign: 'center', padding: '1.5rem 1rem', color: 'var(--text-muted)' }}>
-                  <p style={{ margin: 0, fontWeight: 700, fontSize: '0.9rem' }}>No round log measurements entered yet.</p>
-                  <button
-                    type="button"
-                    className="btn btn-secondary btn-sm"
-                    onClick={() => setCurrentStep(6)}
-                    style={{ marginTop: '0.65rem', padding: '0.4rem 0.75rem', fontSize: '0.8rem' }}
-                  >
-                    Go to Round Log Calculator to add entries
-                  </button>
-                </div>
-              ) : (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem', width: '100%' }}>
-                  {roundLogSpeciesSlabData.speciesGroups.map((sp) => (
-                    <div
-                      key={sp.woodType}
-                      style={{
-                        border: '1.5px solid var(--border-medium)',
-                        borderRadius: '8px',
-                        overflow: 'hidden',
-                        backgroundColor: 'var(--bg-card)',
-                        boxShadow: '0 1px 3px rgba(0,0,0,0.05)'
-                      }}
-                    >
-                      {/* Species Header */}
-                      <div
-                        style={{
-                          backgroundColor: 'var(--primary-50, #fcf7ee)',
-                          borderBottom: '1.5px solid var(--border-medium)',
-                          padding: '0.45rem 0.65rem',
-                          display: 'flex',
-                          justifyContent: 'space-between',
-                          alignItems: 'center',
-                          flexWrap: 'wrap',
-                          gap: '0.35rem'
-                        }}
-                      >
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
-                          <span style={{ backgroundColor: 'var(--primary-700)', color: '#fff', fontSize: '0.8rem', fontWeight: 800, padding: '0.2rem 0.55rem', borderRadius: '4px', letterSpacing: '0.04em' }}>
-                            🪵 {sp.woodType}
-                          </span>
-                          <strong style={{ fontSize: '0.82rem', color: 'var(--text-main)' }}>
-                            {sp.totalPieces} {sp.totalPieces === 1 ? 'Log' : 'Logs'} &bull; {formatValue(sp.totalVolume, 4)} {roundLogOutputUnit}
-                          </strong>
-                        </div>
-                        <span style={{ fontSize: '0.9rem', fontWeight: 900, color: 'var(--primary-800)', fontFamily: 'var(--font-mono)' }}>
-                          ₹ {formatIndianCurrency(sp.totalAmount)}
-                        </span>
-                      </div>
-
-                      {/* Girth Slab Boxes (Only shown when there are logs in that condition) */}
-                      <div style={{ padding: '0.5rem', display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
-                        {sp.activeSlabs.map((s) => {
-                          const slabDef = GIRTH_SLAB_LIST.find((g) => g.id === s.slabId);
-                          const rangeStr = slabDef
-                            ? (slabDef.minGirthIn === 0 ? `≤${slabDef.maxGirthIn}"` : slabDef.maxGirthIn === Infinity ? `≥${slabDef.minGirthIn}"` : `${slabDef.minGirthIn}"-${slabDef.maxGirthIn}"`)
-                            : '';
-
-                          return (
-                            <div
-                              key={s.slabId}
-                              style={{
-                                backgroundColor: 'rgba(255, 255, 255, 0.95)',
-                                border: '1.5px solid var(--primary-300)',
-                                borderRadius: '7px',
-                                overflow: 'hidden',
-                                boxShadow: '0 1px 2px rgba(0,0,0,0.03)'
-                              }}
-                            >
-                              {/* Slab Box Header */}
-                              <div
-                                style={{
-                                  backgroundColor: 'var(--primary-100, #fef3c7)',
-                                  borderBottom: '1px solid var(--primary-200)',
-                                  padding: '0.35rem 0.55rem',
-                                  display: 'flex',
-                                  justifyContent: 'space-between',
-                                  alignItems: 'center',
-                                  flexWrap: 'wrap',
-                                  gap: '0.35rem'
-                                }}
-                              >
-                                <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', flexWrap: 'wrap' }}>
-                                  <span
-                                    style={{
-                                      backgroundColor: 'var(--primary-800)',
-                                      color: '#ffffff',
-                                      fontWeight: 900,
-                                      fontSize: '0.76rem',
-                                      padding: '0.12rem 0.45rem',
-                                      borderRadius: '4px'
-                                    }}
-                                  >
-                                    {s.slabLabel}
-                                  </span>
-                                  {rangeStr && (
-                                    <span style={{ fontSize: '0.68rem', color: 'var(--primary-900)', fontWeight: 700 }}>
-                                      ({rangeStr})
-                                    </span>
-                                  )}
-                                  <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)', fontWeight: 700 }}>
-                                    &bull; {s.pieces} {s.pieces === 1 ? 'Log' : 'Logs'} &bull; {formatValue(s.volume, 4)} {roundLogOutputUnit}
-                                  </span>
-                                </div>
-
-                                <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
-                                  <div style={{ display: 'inline-flex', alignItems: 'center', gap: '2px', backgroundColor: '#fff', border: '1px solid var(--border-medium)', borderRadius: '4px', padding: '0.05rem 0.25rem' }}>
-                                    <span style={{ fontSize: '0.68rem', color: 'var(--text-muted)', fontWeight: 700 }}>₹</span>
-                                    <input
-                                      type="number"
-                                      step="any"
-                                      min="0"
-                                      placeholder="Rate"
-                                      value={s.rate !== undefined && s.rate > 0 ? s.rate : ''}
-                                      onChange={(e) => handleStep13UpdateSlabRate(sp.woodType, s.slabId, e.target.value)}
-                                      style={{
-                                        width: '46px',
-                                        border: 'none',
-                                        background: 'transparent',
-                                        fontSize: '0.74rem',
-                                        fontWeight: 800,
-                                        textAlign: 'right',
-                                        outline: 'none',
-                                        padding: 0
-                                      }}
-                                      title={`Rate for ${s.slabLabel} (₹/${roundLogOutputUnit})`}
-                                    />
-                                    <span style={{ fontSize: '0.62rem', color: 'var(--text-muted)' }}>/{roundLogOutputUnit}</span>
-                                  </div>
-                                  <span style={{ fontSize: '0.86rem', fontWeight: 900, color: 'var(--primary-900)', fontFamily: 'var(--font-mono)' }}>
-                                    ₹ {formatIndianCurrency(s.subtotal || 0)}
-                                  </span>
-                                </div>
-                              </div>
-
-                              {/* Logs in this slab with inline editing */}
-                              <div style={{ display: 'flex', flexDirection: 'column' }}>
-                                {s.items.map((it, idx) => {
-                                  const isFtIn = roundLogInputUnit === 'girth_ft_length_ft';
-                                  const cftVal = typeof it.cft === 'number' ? it.cft : (roundLogOutputUnit === 'CFT' ? it.volume : it.volume * 35.3147);
-                                  const cbmVal = typeof it.cbm === 'number' ? it.cbm : (roundLogOutputUnit === 'CBM' ? it.volume : it.volume / 35.3147);
-                                  const activeVol = roundLogOutputUnit === 'CFT' ? cftVal : cbmVal;
-                                  const unitCfg = getRoundLogUnitConfig(roundLogInputUnit);
-                                  const inStr = it.girthInches !== undefined ? `${formatValue(it.girthInches, 1)}"` : '';
-
-                                  return (
-                                    <div
-                                      key={it.id || idx}
-                                      style={{
-                                        padding: '0.35rem 0.5rem',
-                                        display: 'flex',
-                                        alignItems: 'center',
-                                        justifyContent: 'space-between',
-                                        borderBottom: idx < s.items.length - 1 ? '1px solid var(--border-light)' : 'none',
-                                        backgroundColor: idx % 2 === 0 ? 'transparent' : 'rgba(248, 250, 252, 0.6)',
-                                        gap: '0.35rem'
-                                      }}
-                                    >
-                                      <div style={{ minWidth: '42px' }}>
-                                        <span style={{ fontSize: '0.74rem', fontWeight: 900, color: 'var(--primary-700)', fontFamily: 'var(--font-mono)' }}>
-                                          Log {it.serialNumber || idx + 1}
-                                        </span>
-                                      </div>
-
-                                      {/* Editable Length x Girth */}
-                                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.15rem', flex: 1, justifyContent: 'center' }}>
-                                        <input
-                                          type="number"
-                                          step="any"
-                                          min="0"
-                                          className="calc-input tally-cell-input"
-                                          value={it.length}
-                                          onChange={(e) => handleStep13UpdateRoundLogItem(it.id, 'length', e.target.value)}
-                                          style={{ width: '36px', height: '24px', padding: '0.1rem 0.04rem', textAlign: 'center', fontWeight: 800, fontSize: '0.78rem' }}
-                                          title="Edit Length"
-                                        />
-                                        <span style={{ fontSize: '0.64rem', color: 'var(--text-muted)' }}>{unitCfg.lengthUnit}</span>
-                                        <span style={{ fontSize: '0.64rem', color: 'var(--text-muted)', margin: '0 0.06rem' }}>×</span>
-
-                                        {isFtIn ? (
-                                          <div style={{ display: 'inline-flex', alignItems: 'center', gap: '1px' }}>
-                                            <input
-                                              type="number"
-                                              step="any"
-                                              min="0"
-                                              className="calc-input tally-cell-input"
-                                              value={it.girthFt !== undefined ? it.girthFt : it.girth}
-                                              onChange={(e) => handleStep13UpdateRoundLogItem(it.id, 'girthFt', e.target.value)}
-                                              style={{ width: '30px', height: '24px', padding: '0.1rem 0.02rem', textAlign: 'center', fontWeight: 800, fontSize: '0.78rem' }}
-                                              title="Edit Girth Feet"
-                                            />
-                                            <span style={{ fontSize: '0.66rem', fontWeight: 800, color: 'var(--text-muted)' }}>'</span>
-                                            <input
-                                              type="number"
-                                              step="any"
-                                              min="0"
-                                              max="11.99"
-                                              className="calc-input tally-cell-input"
-                                              value={it.girthInPart !== undefined ? it.girthInPart : ''}
-                                              onChange={(e) => handleStep13UpdateRoundLogItem(it.id, 'girthInPart', e.target.value)}
-                                              style={{ width: '30px', height: '24px', padding: '0.1rem 0.02rem', textAlign: 'center', fontWeight: 800, fontSize: '0.78rem' }}
-                                              title="Edit Girth Inches"
-                                            />
-                                            <span style={{ fontSize: '0.66rem', fontWeight: 800, color: 'var(--text-muted)' }}>"</span>
-                                          </div>
-                                        ) : (
-                                          <div style={{ display: 'inline-flex', alignItems: 'center', gap: '1px' }}>
-                                            <input
-                                              type="number"
-                                              step="any"
-                                              min="0"
-                                              className="calc-input tally-cell-input"
-                                              value={it.girth}
-                                              onChange={(e) => handleStep13UpdateRoundLogItem(it.id, 'girth', e.target.value)}
-                                              style={{ width: '38px', height: '24px', padding: '0.1rem 0.04rem', textAlign: 'center', fontWeight: 800, fontSize: '0.78rem' }}
-                                              title="Edit Girth"
-                                            />
-                                            <span style={{ fontSize: '0.64rem', color: 'var(--text-muted)' }}>{unitCfg.girthUnit}</span>
-                                          </div>
-                                        )}
-                                        {inStr && (
-                                          <span style={{ fontSize: '0.62rem', color: 'var(--text-muted)', marginLeft: '0.12rem', fontWeight: 700 }}>
-                                            ({inStr})
-                                          </span>
-                                        )}
-                                      </div>
-
-                                      {/* Volume & Amount & Delete */}
-                                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', justifyContent: 'flex-end', minWidth: '105px' }}>
-                                        <span style={{ fontSize: '0.76rem', fontWeight: 800, color: 'var(--primary-800)', fontFamily: 'var(--font-mono)' }}>
-                                          {formatValue(activeVol, 4)} {roundLogOutputUnit}
-                                        </span>
-                                        <span style={{ fontSize: '0.82rem', fontWeight: 900, color: 'var(--text-main)', fontFamily: 'var(--font-mono)' }}>
-                                          ₹{formatIndianCurrency(it.amount || 0)}
-                                        </span>
-                                        <button
-                                          type="button"
-                                          className="btn btn-ghost btn-sm"
-                                          title="Delete log"
-                                          onClick={() => handleStep13DeleteRoundLogItem(it.id)}
-                                          style={{ padding: 0, color: 'var(--danger-500, #dc2626)', minWidth: 0, width: '20px', height: '20px', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}
-                                        >
-                                          <Trash2 size={12} />
-                                        </button>
-                                      </div>
-                                    </div>
-                                  );
-                                })}
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  ))}
-
-                  {/* Grand Total Strip across all Species */}
-                  <div
-                    style={{
-                      padding: '0.55rem 0.75rem',
-                      backgroundColor: 'var(--primary-50, #fcf7ee)',
-                      border: '1.5px solid var(--primary-300)',
-                      borderRadius: '8px',
-                      display: 'flex',
-                      justifyContent: 'space-between',
-                      alignItems: 'center',
-                      flexWrap: 'wrap',
-                      gap: '0.35rem'
-                    }}
-                  >
-                    <span style={{ fontSize: '0.84rem', fontWeight: 800, color: 'var(--primary-900)' }}>
-                      Total: {roundLogSpeciesSlabData.overallTotals.totalPieces} {roundLogSpeciesSlabData.overallTotals.totalPieces === 1 ? 'Log' : 'Logs'} &bull; {formatValue(roundLogSpeciesSlabData.overallTotals.totalVolume, 4)} {roundLogOutputUnit}
-                    </span>
-                    <span style={{ fontSize: '0.96rem', fontWeight: 900, color: 'var(--primary-800)', fontFamily: 'var(--font-mono)' }}>
-                      ₹ {formatIndianCurrency(roundLogSpeciesSlabData.overallTotals.totalAmount)}
-                    </span>
-                  </div>
-                </div>
-              )
-            ) : items.length === 0 ? (
-              <div style={{ textAlign: 'center', padding: '1.5rem 1rem', color: 'var(--text-muted)' }}>
-                <p style={{ margin: 0, fontWeight: 700, fontSize: '0.9rem' }}>No timber measurements entered yet.</p>
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-sm"
-                  onClick={() => setCurrentStep(6)}
-                  style={{ marginTop: '0.65rem', padding: '0.4rem 0.75rem', fontSize: '0.8rem' }}
-                >
-                  Go to Timber Calculator to add timber entries
-                </button>
-              </div>
-            ) : (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
-                {timberWoodGroups.map((group) => (
-                  <div
-                    key={group.woodType}
-                    style={{
-                      border: '1px solid var(--border-medium)',
-                      borderRadius: '6px',
-                      overflow: 'hidden',
-                      backgroundColor: 'var(--bg-card)'
-                    }}
-                  >
-                    {/* Wood Species Group Header */}
-                    <div
-                      style={{
-                        backgroundColor: 'var(--primary-50, #fcf7ee)',
-                        borderBottom: '1px solid var(--border-medium)',
-                        padding: '0.5rem 0.75rem',
-                        display: 'flex',
-                        justifyContent: 'space-between',
-                        alignItems: 'center',
-                        flexWrap: 'wrap',
-                        gap: '0.35rem'
-                      }}
-                    >
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
-                        <span style={{ backgroundColor: 'var(--primary-700)', color: '#fff', fontSize: '0.8rem', fontWeight: 800, padding: '0.2rem 0.55rem', borderRadius: '4px', letterSpacing: '0.04em' }}>
-                          {group.woodType}
-                        </span>
-                        <strong style={{ fontSize: '0.82rem', color: 'var(--text-main)' }}>
-                          {group.totalPieces} Pcs &bull; {formatValue(group.totalCft, 3)} CFT
-                        </strong>
-                      </div>
-                      <span style={{ fontSize: '0.86rem', fontWeight: 800, color: 'var(--primary-800)' }}>
-                        ₹ {formatIndianCurrency(group.totalAmount)}
-                      </span>
-                    </div>
-
-                    {/* Desktop View Table */}
-                    <div className="mobile-hide" style={{ width: '100%' }}>
-                      <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.82rem' }}>
-                        <thead>
-                          <tr style={{ backgroundColor: 'var(--bg-subtle)', borderBottom: '1px solid var(--border-light)', textAlign: 'left', color: 'var(--text-muted)' }}>
-                            <th style={{ padding: '0.35rem 0.5rem', width: '36px' }}>#</th>
-                            <th style={{ padding: '0.35rem 0.5rem', textAlign: 'center', width: '68px' }}>Length (ft)</th>
-                            <th style={{ padding: '0.35rem 0.5rem', textAlign: 'center', width: '68px' }}>Width (in)</th>
-                            <th style={{ padding: '0.35rem 0.5rem', textAlign: 'center', width: '68px' }}>Thick (in)</th>
-                            <th style={{ padding: '0.35rem 0.5rem', textAlign: 'center', width: '60px' }}>Pieces</th>
-                            <th style={{ padding: '0.35rem 0.5rem', textAlign: 'center', width: '90px' }}>
-                              {isCftRftOnlyWood(group.woodType) ? 'CFT / RFT' : 'CFT / SQFT'}
-                            </th>
-                            <th style={{ padding: '0.35rem 0.5rem', textAlign: 'center', width: '85px' }}>Rate (₹)</th>
-                            <th style={{ padding: '0.35rem 0.5rem', textAlign: 'right', width: '95px' }}>Amount (₹)</th>
-                            <th style={{ padding: '0.35rem 0.5rem', width: '32px', textAlign: 'center' }}></th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {group.items.map((it, idx) => {
-                            const isSheet = (it.itemCategory === 'plywood' || it.itemCategory === 'ready_board' || it.woodType?.toLowerCase().includes('plywood') || it.woodType?.toLowerCase().includes('ready')) && it.itemCategory !== 'timber';
-                            const isPly = Boolean(it.itemCategory === 'plywood' || it.woodType?.toLowerCase().includes('plywood'));
-                            const sheetUnit = isSheet ? resolveSheetRateUnit(it.rateUnit) : null;
-                            const isSheetPcs = sheetUnit === 'PCS';
-                            const rowWood = it.woodType || group.woodType;
-                            const isRowCftRftOnly = !isSheet && isCftRftOnlyWood(rowWood);
-                            const isRowRftEligible = !isSheet && isRftEligibleWood(rowWood);
-                            const isRowRft = isRowRftEligible && it.rateUnit === 'RFT';
-                            const rowRft = isRowRftEligible ? calculateRFT(it.lengthFeet, it.pieces) : 0;
-                            const isSqft = isSheet ? !isSheetPcs : isTimberSqftBilled({ ...it, woodType: rowWood });
-                            const defaultRowRate = (isSheet || isRowRft) ? 0 : (isSqft ? 120 : ratePerCft);
-                            const rowRate = typeof it.rate === 'number' && it.rate > 0 ? it.rate : defaultRowRate;
-                            const pNum = typeof it.pieces === 'number' ? it.pieces : (parseFloat(String(it.pieces)) || 0);
-                            const rowSqft = isSheet ? calculateSheetSqft(isPly, pNum, it.widthInches, it.boardSize) : (isRowCftRftOnly ? 0 : it.sqft);
-                            const mult = isRowRft ? rowRft : (isSqft ? rowSqft : it.cft);
-                            const rowAmount = isSheet
-                              ? calculateSheetAmount(isPly, pNum, rowRate, sheetUnit!, it.widthInches, it.boardSize).amount
-                              : ((typeof it.amount === 'number' && it.amount > 0) ? it.amount : Math.round(mult * rowRate * 100) / 100);
-                            return (
-                              <tr
-                                key={it.id || idx}
-                                style={{
-                                  borderBottom: idx < group.items.length - 1 ? '1px solid var(--border-light)' : 'none',
-                                  backgroundColor: idx % 2 === 0 ? 'transparent' : 'rgba(0,0,0,0.015)'
-                                }}
-                              >
-                                <td style={{ padding: '0.35rem 0.5rem', color: 'var(--text-muted)', fontWeight: 700 }}>
-                                  {it.serialNumber || idx + 1}
-                                </td>
-                                <td style={{ padding: '0.25rem 0.3rem', textAlign: 'center' }}>
-                                  <input
-                                    type="number"
-                                    step="any"
-                                    min="0"
-                                    placeholder=""
-                                    className="calc-input tally-cell-input"
-                                    value={it.lengthFeet}
-                                    onChange={(e) => handleStep8UpdateItem(it.id, 'lengthFeet', e.target.value)}
-                                    onFocus={(e) => e.target.select()}
-                                    style={{ width: '58px', padding: '0.22rem 0.3rem', textAlign: 'center', fontWeight: 800 }}
-                                  />
-                                </td>
-                                <td style={{ padding: '0.25rem 0.3rem', textAlign: 'center' }}>
-                                  <input
-                                    type="number"
-                                    step="any"
-                                    min="0"
-                                    placeholder=""
-                                    className="calc-input tally-cell-input"
-                                    value={it.widthInches}
-                                    onChange={(e) => handleStep8UpdateItem(it.id, 'widthInches', e.target.value)}
-                                    onFocus={(e) => e.target.select()}
-                                    style={{ width: '58px', padding: '0.22rem 0.3rem', textAlign: 'center', fontWeight: 800 }}
-                                  />
-                                </td>
-                                <td style={{ padding: '0.25rem 0.3rem', textAlign: 'center' }}>
-                                  <input
-                                    type="number"
-                                    step="any"
-                                    min="0"
-                                    placeholder=""
-                                    className="calc-input tally-cell-input"
-                                    value={it.thicknessInches}
-                                    onChange={(e) => handleStep8UpdateItem(it.id, 'thicknessInches', e.target.value)}
-                                    onFocus={(e) => e.target.select()}
-                                    style={{ width: '58px', padding: '0.22rem 0.3rem', textAlign: 'center', fontWeight: 800 }}
-                                  />
-                                </td>
-                                <td style={{ padding: '0.25rem 0.3rem', textAlign: 'center' }}>
-                                  <input
-                                    type="number"
-                                    step="1"
-                                    min="1"
-                                    placeholder=""
-                                    className="calc-input tally-cell-input"
-                                    value={it.pieces}
-                                    onChange={(e) => handleStep8UpdateItem(it.id, 'pieces', e.target.value)}
-                                    onFocus={(e) => e.target.select()}
-                                    style={{ width: '50px', padding: '0.22rem 0.3rem', textAlign: 'center', fontWeight: 800 }}
-                                  />
-                                </td>
-                                <td style={{ padding: '0.35rem 0.5rem', textAlign: 'center', fontWeight: 800, color: 'var(--primary-700)' }}>
-                                  {isSheetPcs ? `${pNum} PCS` : (isRowRft ? `${formatValue(rowRft, 2)} RFT` : (isSqft ? `${formatValue(rowSqft, 2)} SQFT` : `${formatValue(it.cft, 3)} CFT`))}
-                                </td>
-                                <td style={{ padding: '0.25rem 0.3rem', textAlign: 'center' }}>
-                                  <div style={{ display: 'inline-flex', alignItems: 'center', gap: '3px', justifyContent: 'center' }}>
-                                    <input
-                                      type="number"
-                                      step="any"
-                                      min="0"
-                                      placeholder=""
-                                      className="calc-input tally-cell-input"
-                                      value={(it.rate as any) === '' ? '' : (typeof it.rate === 'number' && it.rate > 0 ? it.rate : defaultRowRate)}
-                                      onChange={(e) => handleStep8UpdateItem(it.id, 'rate', e.target.value)}
-                                      onBlur={() => {
-                                        if ((it.rate as any) === '' || it.rate === undefined || it.rate === null) {
-                                          handleStep8UpdateItem(it.id, 'rate', defaultRowRate.toString());
-                                        }
-                                      }}
-                                      onFocus={(e) => e.target.select()}
-                                      style={{ width: '58px', padding: '0.22rem 0.3rem', textAlign: 'center', fontWeight: 800 }}
-                                    />
-                                    {isSheet ? (
-                                      <button
-                                        type="button"
-                                        onClick={() => handleStep8UpdateItem(it.id, 'rateUnit', isSheetPcs ? 'SQFT' : 'PCS')}
-                                        title="Switch between SQFT and Per Piece"
-                                        style={{
-                                          border: '1px solid var(--primary-400)',
-                                          backgroundColor: isSheetPcs ? 'var(--primary-700)' : 'var(--primary-100)',
-                                          color: isSheetPcs ? '#ffffff' : 'var(--primary-900)',
-                                          fontSize: '0.6rem',
-                                          fontWeight: 800,
-                                          borderRadius: '3px',
-                                          padding: '2px 4px',
-                                          cursor: 'pointer',
-                                          lineHeight: 1.1
-                                        }}
-                                      >
-                                        {isSheetPcs ? 'PCS' : 'SQFT'}
-                                      </button>
-                                    ) : isRowRftEligible && (
-                                      <button
-                                        type="button"
-                                        onClick={() => {
-                                          const wNum = typeof it.widthInches === 'number' ? it.widthInches : 0;
-                                          const nextU = isRowRft ? (isRowCftRftOnly ? 'CFT' : (wNum >= 7 ? 'SQFT' : 'CFT')) : 'RFT';
-                                          handleStep8UpdateItem(it.id, 'rateUnit', nextU);
-                                        }}
-                                        title="Toggle RFT pricing"
-                                        style={{
-                                          border: '1px solid var(--primary-400)',
-                                          backgroundColor: isRowRft ? 'var(--primary-700)' : 'var(--primary-100)',
-                                          color: isRowRft ? '#ffffff' : 'var(--primary-900)',
-                                          fontSize: '0.58rem',
-                                          fontWeight: 800,
-                                          borderRadius: '3px',
-                                          padding: '2px 4px',
-                                          cursor: 'pointer',
-                                          lineHeight: 1.1
-                                        }}
-                                      >
-                                        {isRowRft ? 'RFT' : (isSqft ? 'SQFT' : 'CFT')}
-                                      </button>
-                                    )}
-                                  </div>
-                                </td>
-                                <td style={{ padding: '0.35rem 0.5rem', textAlign: 'right', fontWeight: 800, color: 'var(--primary-900)', fontFamily: 'var(--font-mono)' }}>
-                                  ₹{formatIndianCurrency(rowAmount)}
-                                </td>
-                                <td style={{ padding: '0.25rem 0.3rem', textAlign: 'center' }}>
-                                  <button
-                                    type="button"
-                                    className="btn btn-ghost btn-sm"
-                                    title="Delete row"
-                                    onClick={() => handleStep8DeleteRow(it.id)}
-                                    style={{ color: 'var(--danger-500, #dc2626)', padding: '0.15rem', minWidth: 0 }}
-                                  >
-                                    <Trash2 size={13} />
-                                  </button>
-                                </td>
-                              </tr>
-                            );
-                          })}
-                        </tbody>
-                      </table>
-                    </div>
-
-                    {/* Mobile View: Clean 2-Line Rows with Zero Horizontal Scroll */}
-                    <div className="mobile-show" style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem', padding: '0.35rem', width: '100%', boxSizing: 'border-box' }}>
-                      {/* Mobile Mini Header */}
-                      <div
-                        style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'space-between',
-                          backgroundColor: 'var(--bg-subtle, #f1f5f9)',
-                          padding: '0.3rem 0.45rem',
-                          borderRadius: '5px',
-                          fontSize: '0.67rem',
-                          fontWeight: 800,
-                          color: 'var(--text-main)',
-                          textTransform: 'uppercase'
-                        }}
-                      >
-                        <div style={{ width: '28px' }}>#</div>
-                        <div style={{ display: 'flex', gap: '0.25rem', flex: 1, justifyContent: 'center' }}>
-                          <span style={{ width: '42px', textAlign: 'center' }}>L (ft)</span>
-                          <span style={{ width: '42px', textAlign: 'center' }}>W (in)</span>
-                          <span style={{ width: '42px', textAlign: 'center' }}>T (in)</span>
-                          <span style={{ width: '38px', textAlign: 'center' }}>Pcs</span>
-                        </div>
-                        <div style={{ width: '24px', textAlign: 'center' }}>Del</div>
-                      </div>
-
-                      {/* Mobile Cards List */}
-                      {group.items.map((it, idx) => {
-                        const isSheet = (it.itemCategory === 'plywood' || it.itemCategory === 'ready_board' || it.woodType?.toLowerCase().includes('plywood') || it.woodType?.toLowerCase().includes('ready')) && it.itemCategory !== 'timber';
-                        const isPly = Boolean(it.itemCategory === 'plywood' || it.woodType?.toLowerCase().includes('plywood'));
-                        const sheetUnit = isSheet ? resolveSheetRateUnit(it.rateUnit) : null;
-                        const isSheetPcs = sheetUnit === 'PCS';
-                        const rowWood = it.woodType || group.woodType;
-                        const isRowCftRftOnly = !isSheet && isCftRftOnlyWood(rowWood);
-                        const isRowRftEligible = !isSheet && isRftEligibleWood(rowWood);
-                        const isRowRft = isRowRftEligible && it.rateUnit === 'RFT';
-                        const rowRft = isRowRftEligible ? calculateRFT(it.lengthFeet, it.pieces) : 0;
-                        const isSqft = isSheet ? !isSheetPcs : isTimberSqftBilled({ ...it, woodType: rowWood });
-                        const defaultRowRate = (isSheet || isRowRft) ? 0 : (isSqft ? 120 : ratePerCft);
-                        const rowRate = typeof it.rate === 'number' && it.rate > 0 ? it.rate : defaultRowRate;
-                        const pNum = typeof it.pieces === 'number' ? it.pieces : (parseFloat(String(it.pieces)) || 0);
-                        const rowSqft = isSheet ? calculateSheetSqft(isPly, pNum, it.widthInches, it.boardSize) : (isRowCftRftOnly ? 0 : it.sqft);
-                        const mult = isRowRft ? rowRft : (isSqft ? rowSqft : it.cft);
-                        const displayAmount = isSheet
-                          ? calculateSheetAmount(isPly, pNum, rowRate, sheetUnit!, it.widthInches, it.boardSize).amount
-                          : ((typeof it.amount === 'number' && it.amount > 0) ? it.amount : Math.round(mult * rowRate * 100) / 100);
-                        return (
-                          <div
-                            key={it.id || idx}
-                            style={{
-                              backgroundColor: 'rgba(255, 255, 255, 0.75)',
-                              border: '1px solid var(--border-medium)',
-                              borderRadius: '7px',
-                              boxShadow: '0 2px 5px rgba(15, 23, 42, 0.04)',
-                              padding: '0.4rem 0.45rem',
-                              display: 'flex',
-                              flexDirection: 'column',
-                              gap: '0.3rem',
-                              width: '100%',
-                              boxSizing: 'border-box'
-                            }}
-                          >
-                            {/* Line 1: Measurements Input Strip */}
-                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.25rem', width: '100%' }}>
-                              <span style={{ fontWeight: 800, color: 'var(--primary-700)', fontFamily: 'var(--font-mono)', fontSize: '0.8rem', width: '28px', flexShrink: 0 }}>
-                                #{it.serialNumber || idx + 1}
-                              </span>
-
-                              <div style={{ display: 'flex', alignItems: 'center', gap: '0.2rem', flex: 1, justifyContent: 'center' }}>
-                                <input
-                                  type="number"
-                                  step="any"
-                                  min="0"
-                                  placeholder=""
-                                  className="calc-input tally-cell-input"
-                                  value={it.lengthFeet}
-                                  onChange={(e) => handleStep8UpdateItem(it.id, 'lengthFeet', e.target.value)}
-                                  onFocus={(e) => e.target.select()}
-                                  style={{ width: '42px', padding: '0.22rem 0.1rem', textAlign: 'center', fontWeight: 800 }}
-                                />
-                                <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>×</span>
-                                <input
-                                  type="number"
-                                  step="any"
-                                  min="0"
-                                  placeholder=""
-                                  className="calc-input tally-cell-input"
-                                  value={it.widthInches}
-                                  onChange={(e) => handleStep8UpdateItem(it.id, 'widthInches', e.target.value)}
-                                  onFocus={(e) => e.target.select()}
-                                  style={{ width: '42px', padding: '0.22rem 0.1rem', textAlign: 'center', fontWeight: 800 }}
-                                />
-                                <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>×</span>
-                                <input
-                                  type="number"
-                                  step="any"
-                                  min="0"
-                                  placeholder=""
-                                  className="calc-input tally-cell-input"
-                                  value={it.thicknessInches}
-                                  onChange={(e) => handleStep8UpdateItem(it.id, 'thicknessInches', e.target.value)}
-                                  onFocus={(e) => e.target.select()}
-                                  style={{ width: '42px', padding: '0.22rem 0.1rem', textAlign: 'center', fontWeight: 800 }}
-                                />
-                                <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>×</span>
-                                <input
-                                  type="number"
-                                  step="1"
-                                  min="1"
-                                  placeholder=""
-                                  className="calc-input tally-cell-input"
-                                  value={it.pieces}
-                                  onChange={(e) => handleStep8UpdateItem(it.id, 'pieces', e.target.value)}
-                                  onFocus={(e) => e.target.select()}
-                                  style={{ width: '38px', padding: '0.22rem 0.1rem', textAlign: 'center', fontWeight: 800 }}
-                                />
-                              </div>
-
-                              <button
-                                type="button"
-                                className="btn btn-ghost btn-sm"
-                                title="Delete row"
-                                onClick={() => handleStep8DeleteRow(it.id)}
-                                style={{
-                                  padding: 0,
-                                  color: 'var(--danger-500, #dc2626)',
-                                  minWidth: 0,
-                                  width: '24px',
-                                  height: '24px',
-                                  display: 'inline-flex',
-                                  alignItems: 'center',
-                                  justifyContent: 'center',
-                                  flexShrink: 0
-                                }}
-                              >
-                                <Trash2 size={13} />
-                              </button>
-                            </div>
-
-                            {/* Line 2: Volume & Price */}
-                            <div
-                              style={{
-                                display: 'flex',
-                                alignItems: 'center',
-                                justifyContent: 'space-between',
-                                paddingTop: '0.25rem',
-                                borderTop: '1px dashed var(--border-light, #eee)',
-                                fontSize: '0.76rem',
-                                width: '100%'
-                              }}
-                            >
-                              {/* Volume */}
-                              <span style={{ fontWeight: 800, color: 'var(--primary-700)', fontFamily: 'var(--font-mono)' }}>
-                                {isSheetPcs ? `${pNum} PCS` : (isRowRft ? `${formatValue(rowRft, 2)} RFT` : (isSqft ? `${formatValue(rowSqft, 2)} SQFT` : `${formatValue(it.cft, 3)} CFT`))}
-                              </span>
-
-                              {/* Rate input */}
-                              <div style={{ display: 'flex', alignItems: 'center', gap: '0.2rem' }}>
-                                <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)', fontWeight: 700 }}>Rate: ₹</span>
-                                <input
-                                  type="number"
-                                  step="any"
-                                  min="0"
-                                  placeholder=""
-                                  className="calc-input tally-cell-input"
-                                  value={(it.rate as any) === '' ? '' : (typeof it.rate === 'number' && it.rate > 0 ? it.rate : defaultRowRate)}
-                                  onChange={(e) => handleStep8UpdateItem(it.id, 'rate', e.target.value)}
-                                  onBlur={() => {
-                                    if ((it.rate as any) === '' || it.rate === undefined || it.rate === null) {
-                                      handleStep8UpdateItem(it.id, 'rate', defaultRowRate.toString());
-                                    }
-                                  }}
-                                  onFocus={(e) => e.target.select()}
-                                  style={{
-                                    width: '52px',
-                                    padding: '0.15rem 0.2rem',
-                                    fontWeight: 800,
-                                    textAlign: 'center',
-                                    color: 'var(--primary-900)'
-                                  }}
-                                />
-                                {isSheet ? (
-                                  <button
-                                    type="button"
-                                    onClick={() => handleStep8UpdateItem(it.id, 'rateUnit', isSheetPcs ? 'SQFT' : 'PCS')}
-                                    title="Switch between SQFT and Per Piece"
-                                    style={{
-                                      border: '1px solid var(--primary-400)',
-                                      backgroundColor: isSheetPcs ? 'var(--primary-700)' : 'var(--primary-100)',
-                                      color: isSheetPcs ? '#ffffff' : 'var(--primary-900)',
-                                      fontSize: '0.58rem',
-                                      fontWeight: 800,
-                                      borderRadius: '3px',
-                                      padding: '2px 4px',
-                                      cursor: 'pointer',
-                                      lineHeight: 1.1
-                                    }}
-                                  >
-                                    {isSheetPcs ? 'PCS' : 'SQFT'}
-                                  </button>
-                                ) : isRowRftEligible && (
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      const wNum = typeof it.widthInches === 'number' ? it.widthInches : 0;
-                                      const nextU = isRowRft ? (wNum >= 7 ? 'SQFT' : 'CFT') : 'RFT';
-                                      handleStep8UpdateItem(it.id, 'rateUnit', nextU);
-                                    }}
-                                    title="Toggle RFT pricing"
-                                    style={{
-                                      border: '1px solid var(--primary-400)',
-                                      backgroundColor: isRowRft ? 'var(--primary-700)' : 'var(--primary-100)',
-                                      color: isRowRft ? '#ffffff' : 'var(--primary-900)',
-                                      fontSize: '0.58rem',
-                                      fontWeight: 800,
-                                      borderRadius: '3px',
-                                      padding: '2px 4px',
-                                      cursor: 'pointer',
-                                      lineHeight: 1.1
-                                    }}
-                                  >
-                                    {isRowRft ? 'RFT' : (isSqft ? 'SQFT' : 'CFT')}
-                                  </button>
-                                )}
-                              </div>
-
-                              {/* Row Amount */}
-                              <strong style={{ fontWeight: 800, color: 'var(--primary-800)', fontSize: '0.84rem' }}>
-                                ₹{formatIndianCurrency(displayAmount)}
-                              </strong>
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-
-                    {/* Add row to this wood species footer */}
-                    <div style={{ padding: '0.35rem 0.55rem', borderTop: '1px solid var(--border-light)', display: 'flex', justifyContent: 'flex-end', backgroundColor: 'var(--bg-subtle)' }}>
-                      <button
-                        type="button"
-                        className="btn btn-ghost btn-sm"
-                        onClick={() => handleStep8AddRow(group.woodType)}
-                        style={{ fontSize: '0.74rem', padding: '0.2rem 0.5rem', fontWeight: 700, color: 'var(--primary-700)' }}
-                      >
-                        + Add Row to {group.woodType}
-                      </button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* =========================================================================
             STEP 15: FINAL REVIEW, WHATSAPP SHARE, PDF DOWNLOAD & PRINT
             ========================================================================= */}
         {currentStep === 15 && (
@@ -5013,11 +4126,17 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
                 type="button"
                 className="btn btn-secondary calc-dock-btn calc-dock-prev"
                 onClick={() => {
+                  if (currentStep === 12) {
+                    setCurrentStep(15);
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                    return;
+                  }
                   if (currentStep === 5 && !isShipToTouched) {
                     setCurrentStep(3);
                     window.scrollTo({ top: 0, behavior: 'smooth' });
                     return;
                   }
+
                   if (currentStep === 6 && logType === 'round') {
                     if (roundLogStage === 'pricing') {
                       setRoundLogStage('sorting');
@@ -5094,6 +4213,11 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
                     }
                     setCurrentStep(5);
                     window.scrollTo({ top: 0, behavior: 'smooth' });
+                    return;
+                  }
+
+                  if (currentStep === 12) {
+                    void handleCompleteConfirmedDiscount();
                     return;
                   }
 
