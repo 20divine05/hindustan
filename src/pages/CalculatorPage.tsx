@@ -1769,7 +1769,7 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
     );
   };
 
-  // Generate PDF file, persist snapshot, attach raw PDF via native Share when supported, or download & open customer's WhatsApp chat without a URL link
+  // Generate PDF file, persist invoice snapshot, download PDF locally, and redirect straight to customer's WhatsApp number (without sending a URL link)
   const executeWhatsAppSend = async (targetDigits: string, phoneOverride?: string) => {
     setIsSendingWhatsApp(true);
     persistCurrentCustomer();
@@ -1784,7 +1784,7 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
         }
       }
 
-      // 1. Start persisting invoice snapshot in background so mobile Web Share keeps user-activation timing
+      // 1. Persist complete invoice snapshot (with proformaExportData) to Supabase + local storage
       const sheetWithSnapshot: MeasurementSheet = {
         ...current,
         proformaExportData: {
@@ -1793,57 +1793,16 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
         }
       };
       dbService.saveDraft(sheetWithSnapshot);
-      const savePromise = dbService
-        .saveSheet(sheetWithSnapshot, user?.id || 'guest')
-        .then((res) => {
-          sheetMetaRef.current = res.sheet;
-        })
-        .catch((saveErr) => {
-          console.warn('Cloud sync warning before WhatsApp share:', saveErr);
-        });
+      try {
+        const res = await dbService.saveSheet(sheetWithSnapshot, user?.id || 'guest');
+        sheetMetaRef.current = res.sheet;
+      } catch (saveErr) {
+        console.warn('Cloud sync warning before WhatsApp redirect:', saveErr);
+      }
 
-      // 2. Generate official Proforma Invoice PDF named after customer
+      // 2. Generate official Proforma Invoice PDF named after customer & trigger local download
       const { getProformaInvoicePdfBlob } = await import('../utils/exportPdf');
       const { blob, filename } = getProformaInvoicePdfBlob(current, businessSettings, exportData);
-      const invNo = exportData.invoiceNo || 'Invoice';
-      const clientName = (customerName || consigneeName || '').trim() || 'Valued Customer';
-      const shareCaption = buildInvoiceShareCaption(invNo, clientName);
-
-      // 3. Prefer attaching the actual PDF file via native Share API (Android/iOS/supported desktop)
-      if (typeof navigator !== 'undefined' && typeof File !== 'undefined') {
-        const pdfFile = new File([blob], filename, { type: 'application/pdf' });
-        const canShareFiles =
-          typeof navigator.canShare === 'function' && navigator.canShare({ files: [pdfFile] });
-
-        if (canShareFiles && typeof navigator.share === 'function') {
-          try {
-            await navigator.share({
-              files: [pdfFile],
-              title: filename.replace(/\.pdf$/i, ''),
-              text: shareCaption
-            });
-            await savePromise;
-            setWhatsAppRedirectInfo(null);
-            return;
-          } catch (err: any) {
-            if (err?.name === 'AbortError') {
-              await savePromise;
-              return;
-            }
-          }
-        }
-      }
-
-      await savePromise;
-
-      // 4. Desktop/non-file-share fallback: if we still have no customer number, ask before opening WhatsApp
-      if (!targetDigits) {
-        setWhatsAppPhoneInput((customerPhone || consigneePhone || '').trim());
-        setIsWhatsAppModalOpen(true);
-        return;
-      }
-
-      // 5. Download the actual PDF file so the user can attach it directly in the opened WhatsApp chat (no URL link sent)
       const downloadUrl = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = downloadUrl;
@@ -1853,9 +1812,15 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
       document.body.removeChild(a);
       setTimeout(() => URL.revokeObjectURL(downloadUrl), 15000);
 
+      // 3. Build WhatsApp deep link targeting exact customer number (invoice summary text only, no web link)
+      const invNo = exportData.invoiceNo || 'Invoice';
+      const clientName = (customerName || consigneeName || '').trim() || 'Valued Customer';
+      const shareCaption = buildInvoiceShareCaption(invNo, clientName);
+
       const waUrl = `https://wa.me/${targetDigits}?text=${encodeURIComponent(shareCaption)}`;
       setWhatsAppRedirectInfo({ url: waUrl, phone: targetDigits, filename });
 
+      // 4. Redirect directly to the customer's WhatsApp chat (no generic share sheet intercepting the phone number)
       const isMobile = /Android|iPhone|iPad|iPod|webOS|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent || '');
       setTimeout(() => {
         if (isMobile) {
@@ -1873,10 +1838,17 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
     }
   };
 
-  // Share Invoice PDF file directly via WhatsApp / Share Sheet (asks phone only for desktop wa.me fallback)
+  // Share Invoice PDF directly to customer's WhatsApp mobile number from Customer Details
   const handleShareWhatsApp = async () => {
     const rawPhone = (customerPhone || consigneePhone || '').trim();
     const digits = extractWhatsAppDigits(rawPhone);
+
+    if (!digits) {
+      setWhatsAppPhoneInput(rawPhone);
+      setIsWhatsAppModalOpen(true);
+      return;
+    }
+
     await executeWhatsAppSend(digits);
   };
 
@@ -4052,7 +4024,7 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
                     boxShadow: '0 4px 14px rgba(37, 211, 102, 0.4)',
                     transition: 'all 0.15s ease'
                   }}
-                  title="Attaches official Invoice PDF directly to WhatsApp"
+                  title="Downloads PDF file and redirects directly to customer's WhatsApp chat"
                 >
                   <div style={{ display: 'flex', alignItems: 'center', gap: '0.55rem' }}>
                     <WhatsAppLogo size={24} />
@@ -4164,7 +4136,7 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
                   gap: '0.45rem'
                 }}>
                   <div style={{ fontSize: '0.82rem', fontWeight: 700, color: '#166534' }}>
-                    ✓ PDF &ldquo;{whatsAppRedirectInfo.filename}&rdquo; downloaded — attach it in WhatsApp (+{whatsAppRedirectInfo.phone})
+                    ✓ PDF &ldquo;{whatsAppRedirectInfo.filename}&rdquo; downloaded — attach it inside WhatsApp (+{whatsAppRedirectInfo.phone})
                   </div>
                   <a
                     href={whatsAppRedirectInfo.url}
@@ -4401,7 +4373,7 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
                   <MessageCircle size={18} color="#25D366" />
                   <div>
                     <strong style={{ color: '#128C7E' }}>Send PDF to WhatsApp</strong>
-                    <p>Attach &amp; send Proforma Invoice PDF via WhatsApp</p>
+                    <p>Download PDF &amp; open customer's WhatsApp chat</p>
                   </div>
                 </button>
 
