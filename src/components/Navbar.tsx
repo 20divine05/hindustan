@@ -189,14 +189,12 @@ export const Navbar: React.FC<NavbarProps> = ({
                       top: '100%',
                       marginTop: '0.45rem',
                       width: '210px',
-                      backgroundColor: 'rgba(255, 255, 255, 0.88)',
-                      backdropFilter: 'blur(24px) saturate(180%)',
-                      WebkitBackdropFilter: 'blur(24px) saturate(180%)',
-                      border: '1px solid rgba(255, 255, 255, 0.9)',
+                      backgroundColor: '#ffffff',
+                      border: '1px solid #e2e8f0',
                       borderRadius: '16px',
-                      boxShadow: '0 16px 36px -4px rgba(15, 23, 42, 0.16), 0 6px 12px -2px rgba(15, 23, 42, 0.08), inset 0 1px 1px #ffffff',
+                      boxShadow: '0 16px 36px -4px rgba(15, 23, 42, 0.18), 0 6px 12px -2px rgba(15, 23, 42, 0.08)',
                       padding: '0.5rem',
-                      zIndex: 200,
+                      zIndex: 1000,
                       display: 'flex',
                       flexDirection: 'column',
                       gap: '0.25rem'
@@ -463,12 +461,12 @@ export const Navbar: React.FC<NavbarProps> = ({
                       top: '100%',
                       marginTop: '0.5rem',
                       width: '240px',
-                      backgroundColor: 'var(--bg-card)',
-                      border: '1px solid var(--border-medium)',
+                      backgroundColor: '#ffffff',
+                      border: '1px solid #e2e8f0',
                       borderRadius: 'var(--radius-md)',
-                      boxShadow: 'var(--shadow-lg)',
+                      boxShadow: '0 16px 36px -4px rgba(15, 23, 42, 0.18), 0 6px 12px -2px rgba(15, 23, 42, 0.08)',
                       padding: '0.75rem',
-                      zIndex: 200
+                      zIndex: 1000
                     }}
                   >
                     <div style={{ paddingBottom: '0.5rem', marginBottom: '0.5rem', borderBottom: '1px solid var(--border-light)' }}>

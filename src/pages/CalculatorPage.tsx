@@ -187,6 +187,25 @@ function formatToInvoiceDate(dateStr?: string): string {
   }
 }
 
+const WhatsAppLogo: React.FC<{ size?: number }> = ({ size = 24 }) => (
+  <svg
+    width={size}
+    height={size}
+    viewBox="0 0 32 32"
+    fill="none"
+    xmlns="http://www.w3.org/2000/svg"
+    aria-hidden="true"
+    style={{ flexShrink: 0 }}
+  >
+    <path
+      fillRule="evenodd"
+      clipRule="evenodd"
+      d="M16 3C8.82 3 3 8.82 3 16C3 18.42 3.66 20.69 4.81 22.64L3.08 28.92L9.52 27.23C11.41 28.26 13.63 28.86 16 28.86C23.18 28.86 29 23.04 29 15.86C29 8.68 23.18 3 16 3ZM23.38 20.77C23.07 21.64 21.58 22.43 20.88 22.54C20.24 22.64 19.43 22.68 18.54 22.4C17.99 22.22 17.28 21.98 16.38 21.59C12.57 19.95 10.08 16.12 9.89 15.86C9.7 15.61 8.33 13.79 8.33 11.91C8.33 10.03 9.31 9.11 9.67 8.72C10.02 8.33 10.44 8.23 10.7 8.23C10.96 8.23 11.21 8.23 11.44 8.24C11.68 8.25 12 8.15 12.31 8.9C12.63 9.67 13.41 11.55 13.5 11.74C13.6 11.93 13.66 12.16 13.53 12.41C13.4 12.67 13.34 12.83 13.15 13.05C12.95 13.28 12.74 13.56 12.57 13.73C12.38 13.92 12.18 14.13 12.4 14.52C12.63 14.9 13.41 16.18 14.57 17.21C16.06 18.54 17.32 18.95 17.71 19.14C18.09 19.33 18.32 19.3 18.54 19.04C18.77 18.79 19.51 17.91 19.77 17.52C20.02 17.14 20.28 17.2 20.63 17.33C20.99 17.46 22.9 18.4 23.29 18.59C23.68 18.79 23.94 18.88 24.03 19.04C24.13 19.2 24.13 19.91 23.38 20.77Z"
+      fill="currentColor"
+    />
+  </svg>
+);
+
 type CalcWorkflowStep = 1 | 3 | 4 | 5 | 6 | 7 | 11 | 12 | 13 | 15;
 const CALC_STEP_ORDER: CalcWorkflowStep[] = [1, 3, 4, 5, 6, 7, 11, 12, 13, 15];
 
@@ -1612,6 +1631,20 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
       onSaved(result.sheet);
     }
     setIsActionsModalOpen(false);
+  };
+
+  const [isFinalizingStatus, setIsFinalizingStatus] = useState(false);
+
+  const handleFinalizeSheetStatus = async (confirmed: boolean) => {
+    if (isFinalizingStatus) return;
+    setIsFinalizingStatus(true);
+    try {
+      isConfirmedRef.current = confirmed;
+      await handleSave();
+      handleNewCleanSheet();
+    } finally {
+      setIsFinalizingStatus(false);
+    }
   };
 
   // Clear all measurement rows
@@ -4835,7 +4868,7 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
                   title="Redirects directly to customer's WhatsApp chat with Invoice PDF link"
                 >
                   <div style={{ display: 'flex', alignItems: 'center', gap: '0.55rem' }}>
-                    <MessageCircle size={24} />
+                    <WhatsAppLogo size={24} />
                     <span>{isSendingWhatsApp ? 'Opening WhatsApp...' : 'Send PDF to WhatsApp'}</span>
                   </div>
                   {(customerPhone || consigneePhone) && (
@@ -4845,10 +4878,10 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
                   )}
                 </button>
 
-                {/* 2. Download Official PDF */}
+                {/* 2. Share as PDF */}
                 <button
                   type="button"
-                  onClick={handleExportPdf}
+                  onClick={handleNativePdfFileShare}
                   className="calc-export-btn"
                   style={{
                     backgroundColor: '#dc2626',
@@ -4867,10 +4900,10 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
                     boxShadow: '0 4px 14px rgba(220, 38, 38, 0.35)',
                     transition: 'all 0.15s ease'
                   }}
-                  title="Downloads official A4 Proforma Invoice PDF matching sawmill layout"
+                  title="Share official A4 Proforma Invoice as PDF"
                 >
-                  <FileDown size={26} />
-                  <span>Download PDF Invoice</span>
+                  <Share2 size={24} />
+                  <span>Share as PDF</span>
                 </button>
 
                 {/* 3. Print Official Invoice */}
@@ -4912,17 +4945,6 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
                 >
                   <FileText size={16} /> Full Invoice Preview
                 </button>
-
-                {typeof navigator !== 'undefined' && typeof (navigator as any).share === 'function' && (
-                  <button
-                    type="button"
-                    className="btn btn-ghost btn-sm"
-                    onClick={handleNativePdfFileShare}
-                    style={{ width: '100%', justifyContent: 'center', fontWeight: 600, fontSize: '0.82rem', color: 'var(--text-muted)' }}
-                  >
-                    <Share2 size={14} /> Attach Raw PDF File via Phone Share Menu
-                  </button>
-                )}
 
                 <button
                   type="button"
@@ -4975,108 +4997,10 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
                       textDecoration: 'none'
                     }}
                   >
-                    <MessageCircle size={16} /> Open WhatsApp Chat Now &rarr;
+                    <WhatsAppLogo size={16} /> Open WhatsApp Chat Now &rarr;
                   </a>
                 </div>
               )}
-            </div>
-
-            {/* Editable Dispatch & Logistics Card */}
-            <div className="card" style={{ padding: '1.25rem' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem', borderBottom: '1px solid var(--border-light)', paddingBottom: '0.65rem' }}>
-                <div>
-                  <h3 style={{ fontSize: '1.1rem', margin: 0, color: 'var(--text-main)', fontWeight: 800, display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-                    <Edit3 size={16} color="var(--primary-600)" /> Invoice &amp; Dispatch Logistics (Optional)
-                  </h3>
-                  <p style={{ margin: '0.15rem 0 0', fontSize: '0.78rem', color: 'var(--text-muted)' }}>
-                    Editable details printed on the official proforma document
-                  </p>
-                </div>
-              </div>
-
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '0.75rem' }}>
-                <div>
-                  <label style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-muted)' }}>Invoice No.</label>
-                  <input
-                    type="text"
-                    value={invoiceNo}
-                    onChange={(e) => setInvoiceNo(e.target.value)}
-                    style={{ width: '100%', fontSize: '0.85rem', fontWeight: 700 }}
-                  />
-                </div>
-                <div>
-                  <label style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-muted)' }}>Invoice Date</label>
-                  <input
-                    type="text"
-                    value={invoiceDate}
-                    onChange={(e) => setInvoiceDate(e.target.value)}
-                    style={{ width: '100%', fontSize: '0.85rem', fontWeight: 700 }}
-                  />
-                </div>
-                <div>
-                  <label style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-muted)' }}>e-Way Bill No.</label>
-                  <input
-                    type="text"
-                    value={eWayBillNo}
-                    onChange={(e) => setEWayBillNo(e.target.value)}
-                    style={{ width: '100%', fontSize: '0.85rem' }}
-                  />
-                </div>
-                <div>
-                  <label style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-muted)' }}>Payment Terms</label>
-                  <input
-                    type="text"
-                    value={paymentTerms}
-                    onChange={(e) => setPaymentTerms(e.target.value)}
-                    style={{ width: '100%', fontSize: '0.85rem' }}
-                  />
-                </div>
-                <div>
-                  <label style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-muted)' }}>Buyer's Order No.</label>
-                  <input
-                    type="text"
-                    value={buyerOrderNo}
-                    onChange={(e) => setBuyerOrderNo(e.target.value)}
-                    style={{ width: '100%', fontSize: '0.85rem' }}
-                  />
-                </div>
-                <div>
-                  <label style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-muted)' }}>Order Dated</label>
-                  <input
-                    type="text"
-                    value={buyerOrderDate}
-                    onChange={(e) => setBuyerOrderDate(e.target.value)}
-                    style={{ width: '100%', fontSize: '0.85rem' }}
-                  />
-                </div>
-                <div>
-                  <label style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-muted)' }}>Destination</label>
-                  <input
-                    type="text"
-                    value={destination}
-                    onChange={(e) => setDestination(e.target.value)}
-                    style={{ width: '100%', fontSize: '0.85rem' }}
-                  />
-                </div>
-                <div>
-                  <label style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-muted)' }}>Motor Vehicle No.</label>
-                  <input
-                    type="text"
-                    value={motorVehicleNo}
-                    onChange={(e) => setMotorVehicleNo(e.target.value)}
-                    style={{ width: '100%', fontSize: '0.85rem' }}
-                  />
-                </div>
-                <div style={{ gridColumn: '1 / -1' }}>
-                  <label style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-muted)' }}>Terms of Delivery (Multi-line)</label>
-                  <textarea
-                    rows={3}
-                    value={termsOfDelivery}
-                    onChange={(e) => setTermsOfDelivery(e.target.value)}
-                    style={{ width: '100%', fontSize: '0.85rem', lineHeight: 1.4 }}
-                  />
-                </div>
-              </div>
             </div>
           </div>
         )}
@@ -5205,15 +5129,40 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
                 <span>Next →</span>
               </button>
             ) : (
-              <button
-                type="button"
-                className="btn btn-primary calc-dock-btn calc-dock-next"
-                onClick={handleShareWhatsApp}
-                style={{ flex: 1, backgroundColor: '#25D366' }}
-              >
-                <MessageCircle size={16} />
-                <span>Share to WhatsApp</span>
-              </button>
+              <>
+                <button
+                  type="button"
+                  disabled={isFinalizingStatus}
+                  className="btn btn-secondary calc-dock-btn"
+                  onClick={() => void handleFinalizeSheetStatus(false)}
+                  style={{
+                    flex: 1,
+                    padding: '0.45rem 0.75rem',
+                    fontSize: '0.82rem',
+                    background: '#fffbeb',
+                    border: '1.5px solid #f59e0b',
+                    color: '#b45309'
+                  }}
+                >
+                  Unconfirmed
+                </button>
+                <button
+                  type="button"
+                  disabled={isFinalizingStatus}
+                  className="btn btn-primary calc-dock-btn"
+                  onClick={() => void handleFinalizeSheetStatus(true)}
+                  style={{
+                    flex: 1,
+                    padding: '0.45rem 0.75rem',
+                    fontSize: '0.82rem',
+                    background: '#16a34a',
+                    border: '1.5px solid #15803d',
+                    color: '#ffffff'
+                  }}
+                >
+                  <CheckCircle size={14} /> Confirmed
+                </button>
+              </>
             )}
           </div>
         </div>
