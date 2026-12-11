@@ -2,7 +2,7 @@ import type { ReadyBoardSize, SheetBrand } from '../types';
 
 export type AppNavView = 'dashboard' | 'calculator' | 'history' | 'measurement_sheets' | 'analytics' | 'settings';
 
-export type CalcStepValue = 1 | 2 | 'created_by' | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15;
+export type CalcStepValue = 1 | 3 | 4 | 5 | 6 | 7 | 11 | 12 | 13 | 15;
 
 export interface CalculatorSessionState {
   sheetId: string;
@@ -69,7 +69,7 @@ const VALID_VIEWS: ReadonlySet<string> = new Set([
 ]);
 
 const VALID_STEPS: ReadonlySet<string | number> = new Set([
-  1, 2, 'created_by', 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15
+  1, 3, 4, 5, 6, 7, 11, 12, 13, 15
 ]);
 
 function readStorageJson<T>(key: string): T | null {

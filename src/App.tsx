@@ -1,9 +1,7 @@
-import React, { useState, useEffect, useCallback, lazy, Suspense } from 'react';
+import React, { useState, useEffect, lazy, Suspense } from 'react';
 import { AuthProvider } from './contexts/AuthContext';
 import { Navbar } from './components/Navbar';
-import { AccessRestrictedScreen } from './components/AccessRestrictedScreen';
-import { visitorService } from './services/visitorService';
-import type { BusinessSettings, MeasurementSheet, AppVisitor } from './types';
+import type { BusinessSettings, MeasurementSheet } from './types';
 import { dbService } from './services/db';
 import {
   DEFAULT_BUSINESS_SETTINGS,
@@ -256,9 +254,6 @@ export function App() {
     return path.startsWith('/admin') || hash.includes('admin') || search.includes('admin');
   });
 
-  const [visitor, setVisitor] = useState<AppVisitor | null>(null);
-  const [visitorStatus, setVisitorStatus] = useState<'checking' | 'approved' | 'restricted'>('checking');
-
   // Detect URL change
   useEffect(() => {
     const handleUrlChange = () => {
@@ -276,29 +271,11 @@ export function App() {
     };
   }, []);
 
-  // Verify visitor on regular routes
-  const verifyVisitor = useCallback(async () => {
-    try {
-      const { visitor: checkedVisitor, isApproved } = await visitorService.checkOrRegisterVisitor();
-      setVisitor(checkedVisitor);
-      setVisitorStatus(isApproved ? 'approved' : 'restricted');
-    } catch (err) {
-      console.warn('Visitor verification warning:', err);
-      setVisitorStatus('restricted');
-    }
-  }, []);
-
   const [initialBiz] = useState<BusinessSettings>(() => loadBusinessSettings());
 
   useEffect(() => {
     applyDocumentBranding(initialBiz);
   }, [initialBiz]);
-
-  useEffect(() => {
-    if (!isAdminRoute && !publicInvoiceId) {
-      verifyVisitor();
-    }
-  }, [isAdminRoute, publicInvoiceId, verifyVisitor]);
 
   // 0. Public Read-Only Shared Invoice PDF Route (from WhatsApp invoice link)
   if (publicInvoiceId) {
@@ -317,7 +294,6 @@ export function App() {
   const handleBackToApp = () => {
     window.history.pushState({}, '', '/');
     setIsAdminRoute(false);
-    verifyVisitor();
   };
 
   // 1. Dedicated /admin Route (Password Protected)
@@ -329,52 +305,7 @@ export function App() {
     );
   }
 
-  // 2. Checking visitor credentials
-  if (visitorStatus === 'checking') {
-    return (
-      <div style={{
-        minHeight: '100vh',
-        backgroundColor: '#0f172a',
-        display: 'flex',
-        flexDirection: 'column',
-        justifyContent: 'center',
-        alignItems: 'center',
-        color: '#ffffff',
-        fontFamily: 'Inter, system-ui, sans-serif',
-        padding: '1.5rem',
-        textAlign: 'center'
-      }}>
-        <div style={{
-          width: '46px',
-          height: '46px',
-          borderRadius: '50%',
-          border: '3px solid rgba(255,255,255,0.1)',
-          borderTopColor: '#38bdf8',
-          animation: 'spin 0.8s linear infinite',
-          marginBottom: '1.25rem'
-        }} />
-        <h2 style={{ fontSize: '1.2rem', fontWeight: 800, margin: '0 0 0.4rem', letterSpacing: '-0.02em' }}>
-          {initialBiz.companyName}
-        </h2>
-        <p style={{ fontSize: '0.84rem', color: '#94a3b8', margin: 0 }}>
-          Verifying visitor authorization &amp; credentials...
-        </p>
-      </div>
-    );
-  }
-
-  // 3. Visitor status is 'pending' or 'blocked': Show Access Restricted Screen
-  if (visitorStatus === 'restricted' || visitor?.status !== 'approved') {
-    return (
-      <AccessRestrictedScreen
-        visitor={visitor}
-        onRefresh={verifyVisitor}
-        onNavigateToAdmin={handleNavigateToAdmin}
-      />
-    );
-  }
-
-  // 4. Approved: Render full timber calculation app untouched
+  // 2. Render full timber calculation app directly
   return (
     <AuthProvider>
       <MainApp onNavigateToAdmin={handleNavigateToAdmin} />
