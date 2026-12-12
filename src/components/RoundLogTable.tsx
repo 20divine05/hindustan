@@ -110,8 +110,10 @@ export const RoundLogTable: React.FC<RoundLogTableProps> = ({
     length: string;
     girth: string;
     girthInPart: string;
+    slabOverride?: 'above_58' | 'above_60';
   }
   const [subLogDrafts, setSubLogDrafts] = useState<SubLogDraftRow[]>([]);
+  const [quickSlabOverride, setQuickSlabOverride] = useState<'above_58' | 'above_60'>('above_58');
 
   // Mobile virtual keyboard & responsive viewport tracking (no scroll/resize re-renders)
   const isMobileViewport = useIsMobile(768);
@@ -145,8 +147,10 @@ export const RoundLogTable: React.FC<RoundLogTableProps> = ({
     length: lVal,
     pieces: 1, // Every single log entry is 1 piece
     inputUnit: activeInputUnit,
-    outputUnit
+    outputUnit,
+    slabOverride: quickSlabOverride
   });
+  const isMain58Eligible = liveCalc.girthInches >= 58 && liveCalc.girthInches < 60;
 
   // Real-time table totals
   const totals = useMemo(() => calculateRoundLogTotals(items, outputUnit), [items, outputUnit]);
@@ -220,7 +224,8 @@ export const RoundLogTable: React.FC<RoundLogTableProps> = ({
         length: l,
         pieces: p,
         inputUnit: target.inputUnit || inputUnit,
-        outputUnit: target.outputUnit || outputUnit
+        outputUnit: target.outputUnit || outputUnit,
+        slabOverride: target.slabOverride
       });
 
       const hasValidDims = l > 0 && (g > 0 || gInP > 0);
@@ -229,6 +234,9 @@ export const RoundLogTable: React.FC<RoundLogTableProps> = ({
       target.cbm = hasValidDims ? comp.cbm : 0;
       target.girthInches = hasValidDims ? comp.girthInches : 0;
       target.girthFtInStr = hasValidDims ? comp.girthFtInStr : '';
+      if (comp.girthInches < 58 || comp.girthInches >= 60) {
+        delete target.slabOverride;
+      }
       target.slabId = comp.slab.id;
       target.slabLabel = comp.slab.label;
       target.pieces = hasValidDims ? 1 : 0;
@@ -237,6 +245,29 @@ export const RoundLogTable: React.FC<RoundLogTableProps> = ({
       target.amount = hasValidDims && rowRate > 0 ? Math.round(comp.volume * rowRate * 100) / 100 : 0;
     }
 
+    updated[index] = target;
+    onChange(updated);
+  };
+
+  // Toggle an already-added 58"-59.99" log row between Above 58" and Above 60"
+  const handleToggle58Slab = (index: number, nextSlab: 'above_58' | 'above_60') => {
+    const updated = [...items];
+    const target = { ...updated[index] };
+    const g = typeof target.girthFt === 'number' ? target.girthFt : (typeof target.girth === 'number' ? target.girth : 0);
+    const gInP = typeof target.girthInPart === 'number' ? target.girthInPart : 0;
+    const l = typeof target.length === 'number' ? target.length : 0;
+    const comp = computeRoundLogDimensions({
+      girth: g,
+      girthInPart: gInP,
+      length: l,
+      pieces: 1,
+      inputUnit: target.inputUnit || inputUnit,
+      outputUnit: target.outputUnit || outputUnit,
+      slabOverride: nextSlab
+    });
+    target.slabOverride = nextSlab;
+    target.slabId = comp.slab.id;
+    target.slabLabel = comp.slab.label;
     updated[index] = target;
     onChange(updated);
   };
@@ -374,7 +405,8 @@ export const RoundLogTable: React.FC<RoundLogTableProps> = ({
     girthVal: number,
     girthInVal: number,
     woodType: string,
-    isSub: boolean
+    isSub: boolean,
+    slabOverride?: 'above_58' | 'above_60'
   ): RoundLogItem => {
     const comp = computeRoundLogDimensions({
       girth: girthVal,
@@ -382,8 +414,10 @@ export const RoundLogTable: React.FC<RoundLogTableProps> = ({
       length: lengthVal,
       pieces: 1,
       inputUnit: activeInputUnit,
-      outputUnit
+      outputUnit,
+      slabOverride
     });
+    const is58Eligible = comp.girthInches >= 58 && comp.girthInches < 60;
     return {
       id: generateId(),
       serialNumber: 1,
@@ -401,6 +435,7 @@ export const RoundLogTable: React.FC<RoundLogTableProps> = ({
       cbm: comp.cbm,
       slabId: comp.slab.id,
       slabLabel: comp.slab.label,
+      slabOverride: is58Eligible ? (slabOverride || 'above_58') : undefined,
       outputUnit,
       inputUnit: activeInputUnit,
       rate: 0,
@@ -434,7 +469,7 @@ export const RoundLogTable: React.FC<RoundLogTableProps> = ({
         girthInputRef.current?.focus();
         return;
       }
-      toAppend.push(buildRoundLogRow(l, gFt, gInPart, finalWood, false));
+      toAppend.push(buildRoundLogRow(l, gFt, gInPart, finalWood, false, quickSlabOverride));
     }
 
     for (let i = 0; i < subLogDrafts.length; i++) {
@@ -460,7 +495,7 @@ export const RoundLogTable: React.FC<RoundLogTableProps> = ({
         subGirthRefs.current[d.id]?.focus();
         return;
       }
-      toAppend.push(buildRoundLogRow(dl, dg, dgIn, finalWood, true));
+      toAppend.push(buildRoundLogRow(dl, dg, dgIn, finalWood, true, d.slabOverride || 'above_58'));
     }
 
     if (toAppend.length === 0 && subLogDrafts.length > 0) {
@@ -478,6 +513,7 @@ export const RoundLogTable: React.FC<RoundLogTableProps> = ({
     setQuickLength('');
     setQuickGirth('');
     setQuickGirthInPart('');
+    setQuickSlabOverride('above_58');
     setSubLogDrafts([]);
 
     setTimeout(() => {
@@ -754,165 +790,289 @@ export const RoundLogTable: React.FC<RoundLogTableProps> = ({
                 const dg = parseFloat(draft.girth) || 0;
                 const dgIn = isFtIn ? parseFloat(draft.girthInPart) || 0 : 0;
                 const dl = parseFloat(draft.length) || 0;
-                const subVol =
-                  dl > 0 && (dg > 0 || dgIn > 0)
+                const draftSlabChoice = draft.slabOverride || 'above_58';
+                const subComp =
+                  dg > 0 || dgIn > 0
                     ? computeRoundLogDimensions({
                         girth: dg,
                         girthInPart: dgIn,
                         length: dl,
                         pieces: 1,
                         inputUnit: activeInputUnit,
-                        outputUnit
-                      }).volume
-                    : 0;
+                        outputUnit,
+                        slabOverride: draftSlabChoice
+                      })
+                    : null;
+                const subVol = subComp && dl > 0 ? subComp.volume : 0;
+                const isSub58Eligible = Boolean(
+                  subComp && subComp.girthInches >= 58 && subComp.girthInches < 60
+                );
                 return (
                   <div
                     key={draft.id}
                     style={{
                       display: 'flex',
-                      alignItems: 'center',
-                      gap: '0.32rem',
+                      flexDirection: 'column',
+                      gap: '0.24rem',
                       backgroundColor: '#fffbeb',
                       border: '1px solid #fcd34d',
                       borderRadius: '8px',
                       padding: '0.26rem 0.38rem'
                     }}
                   >
-                    <span
-                      style={{
-                        fontSize: '0.7rem',
-                        fontWeight: 900,
-                        color: '#92400e',
-                        fontFamily: 'var(--font-mono)',
-                        minWidth: '54px',
-                        whiteSpace: 'nowrap'
-                      }}
-                    >
-                      {getSubDraftLabel(dIdx)}
-                    </span>
-                    <input
-                      ref={(el) => {
-                        subLengthRefs.current[draft.id] = el;
-                      }}
-                      type="number"
-                      inputMode="decimal"
-                      step="any"
-                      min="0"
-                      placeholder={`L (${lengthUnit})`}
-                      className="calc-input"
-                      value={draft.length}
-                      onChange={(e) =>
-                        setSubLogDrafts((prev) =>
-                          prev.map((row) => (row.id === draft.id ? { ...row, length: e.target.value } : row))
-                        )
-                      }
-                      onKeyDown={(e) => handleSubKeyNav(e, dIdx, 'length')}
-                      enterKeyHint="next"
-                      style={{
-                        flex: 1,
-                        minWidth: 0,
-                        height: '32px',
-                        padding: '0.2rem 0.3rem',
-                        fontSize: '0.84rem',
-                        fontWeight: 700,
-                        textAlign: 'center'
-                      }}
-                    />
-                    <input
-                      ref={(el) => {
-                        subGirthRefs.current[draft.id] = el;
-                      }}
-                      type="number"
-                      inputMode="decimal"
-                      step="any"
-                      min="0"
-                      placeholder={isFtIn ? 'G (ft)' : `G (${girthUnit})`}
-                      className="calc-input"
-                      value={draft.girth}
-                      onChange={(e) =>
-                        setSubLogDrafts((prev) =>
-                          prev.map((row) => (row.id === draft.id ? { ...row, girth: e.target.value } : row))
-                        )
-                      }
-                      onKeyDown={(e) => handleSubKeyNav(e, dIdx, 'girth')}
-                      enterKeyHint={isFtIn || dIdx < subLogDrafts.length - 1 ? 'next' : 'go'}
-                      style={{
-                        flex: 1,
-                        minWidth: 0,
-                        height: '32px',
-                        padding: '0.2rem 0.3rem',
-                        fontSize: '0.84rem',
-                        fontWeight: 700,
-                        textAlign: 'center'
-                      }}
-                    />
-                    {isFtIn && (
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.32rem' }}>
+                      <span
+                        style={{
+                          fontSize: '0.7rem',
+                          fontWeight: 900,
+                          color: '#92400e',
+                          fontFamily: 'var(--font-mono)',
+                          minWidth: '54px',
+                          whiteSpace: 'nowrap'
+                        }}
+                      >
+                        {getSubDraftLabel(dIdx)}
+                      </span>
                       <input
                         ref={(el) => {
-                          subGirthInRefs.current[draft.id] = el;
+                          subLengthRefs.current[draft.id] = el;
                         }}
                         type="number"
                         inputMode="decimal"
                         step="any"
                         min="0"
-                        max="11.99"
-                        placeholder="in"
+                        placeholder={`L (${lengthUnit})`}
                         className="calc-input"
-                        value={draft.girthInPart}
+                        value={draft.length}
                         onChange={(e) =>
                           setSubLogDrafts((prev) =>
-                            prev.map((row) => (row.id === draft.id ? { ...row, girthInPart: e.target.value } : row))
+                            prev.map((row) => (row.id === draft.id ? { ...row, length: e.target.value } : row))
                           )
                         }
-                        onKeyDown={(e) => handleSubKeyNav(e, dIdx, 'girthInPart')}
-                        enterKeyHint={dIdx < subLogDrafts.length - 1 ? 'next' : 'go'}
+                        onKeyDown={(e) => handleSubKeyNav(e, dIdx, 'length')}
+                        enterKeyHint="next"
                         style={{
-                          width: '46px',
-                          minWidth: '46px',
+                          flex: 1,
+                          minWidth: 0,
                           height: '32px',
-                          padding: '0.2rem 0.25rem',
+                          padding: '0.2rem 0.3rem',
                           fontSize: '0.84rem',
                           fontWeight: 700,
                           textAlign: 'center'
                         }}
                       />
-                    )}
-                    {subVol > 0 && (
-                      <span
+                      <input
+                        ref={(el) => {
+                          subGirthRefs.current[draft.id] = el;
+                        }}
+                        type="number"
+                        inputMode="decimal"
+                        step="any"
+                        min="0"
+                        placeholder={isFtIn ? 'G (ft)' : `G (${girthUnit})`}
+                        className="calc-input"
+                        value={draft.girth}
+                        onChange={(e) =>
+                          setSubLogDrafts((prev) =>
+                            prev.map((row) => (row.id === draft.id ? { ...row, girth: e.target.value } : row))
+                          )
+                        }
+                        onKeyDown={(e) => handleSubKeyNav(e, dIdx, 'girth')}
+                        enterKeyHint={isFtIn || dIdx < subLogDrafts.length - 1 ? 'next' : 'go'}
                         style={{
-                          fontSize: '0.68rem',
-                          fontWeight: 800,
-                          color: '#92400e',
-                          fontFamily: 'var(--font-mono)',
-                          whiteSpace: 'nowrap'
+                          flex: 1,
+                          minWidth: 0,
+                          height: '32px',
+                          padding: '0.2rem 0.3rem',
+                          fontSize: '0.84rem',
+                          fontWeight: 700,
+                          textAlign: 'center'
+                        }}
+                      />
+                      {isFtIn && (
+                        <input
+                          ref={(el) => {
+                            subGirthInRefs.current[draft.id] = el;
+                          }}
+                          type="number"
+                          inputMode="decimal"
+                          step="any"
+                          min="0"
+                          max="11.99"
+                          placeholder="in"
+                          className="calc-input"
+                          value={draft.girthInPart}
+                          onChange={(e) =>
+                            setSubLogDrafts((prev) =>
+                              prev.map((row) => (row.id === draft.id ? { ...row, girthInPart: e.target.value } : row))
+                            )
+                          }
+                          onKeyDown={(e) => handleSubKeyNav(e, dIdx, 'girthInPart')}
+                          enterKeyHint={dIdx < subLogDrafts.length - 1 ? 'next' : 'go'}
+                          style={{
+                            width: '46px',
+                            minWidth: '46px',
+                            height: '32px',
+                            padding: '0.2rem 0.25rem',
+                            fontSize: '0.84rem',
+                            fontWeight: 700,
+                            textAlign: 'center'
+                          }}
+                        />
+                      )}
+                      {subVol > 0 && (
+                        <span
+                          style={{
+                            fontSize: '0.68rem',
+                            fontWeight: 800,
+                            color: '#92400e',
+                            fontFamily: 'var(--font-mono)',
+                            whiteSpace: 'nowrap'
+                          }}
+                        >
+                          {formatValue(subVol, 2)}
+                        </span>
+                      )}
+                      <button
+                        type="button"
+                        tabIndex={-1}
+                        aria-label="Remove sub log row"
+                        onClick={() =>
+                          setSubLogDrafts((prev) => prev.filter((row) => row.id !== draft.id))
+                        }
+                        style={{
+                          border: 'none',
+                          background: 'transparent',
+                          color: '#b45309',
+                          cursor: 'pointer',
+                          padding: '2px',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          flexShrink: 0
                         }}
                       >
-                        {formatValue(subVol, 2)}
-                      </span>
+                        <X size={14} />
+                      </button>
+                    </div>
+                    {isSub58Eligible && (
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.3rem', paddingLeft: '54px' }}>
+                        <span style={{ fontSize: '0.68rem', fontWeight: 800, color: '#92400e', whiteSpace: 'nowrap' }}>
+                          Slab ({formatValue(subComp!.girthInches, 1)}&quot;):
+                        </span>
+                        <div style={{ display: 'flex', gap: '0.25rem' }}>
+                          <button
+                            type="button"
+                            tabIndex={-1}
+                            onClick={() =>
+                              setSubLogDrafts((prev) =>
+                                prev.map((row) => (row.id === draft.id ? { ...row, slabOverride: 'above_58' } : row))
+                              )
+                            }
+                            style={{
+                              padding: '0.16rem 0.4rem',
+                              borderRadius: '5px',
+                              border: draftSlabChoice === 'above_58' ? '1.5px solid #1d4ed8' : '1px solid #cbd5e1',
+                              backgroundColor: draftSlabChoice === 'above_58' ? '#1d4ed8' : '#ffffff',
+                              color: draftSlabChoice === 'above_58' ? '#ffffff' : '#334155',
+                              fontWeight: 800,
+                              fontSize: '0.68rem',
+                              cursor: 'pointer',
+                              whiteSpace: 'nowrap'
+                            }}
+                          >
+                            {draftSlabChoice === 'above_58' ? '✓ ' : ''}Above 58&quot;
+                          </button>
+                          <button
+                            type="button"
+                            tabIndex={-1}
+                            onClick={() =>
+                              setSubLogDrafts((prev) =>
+                                prev.map((row) => (row.id === draft.id ? { ...row, slabOverride: 'above_60' } : row))
+                              )
+                            }
+                            style={{
+                              padding: '0.16rem 0.4rem',
+                              borderRadius: '5px',
+                              border: draftSlabChoice === 'above_60' ? '1.5px solid #047857' : '1px solid #cbd5e1',
+                              backgroundColor: draftSlabChoice === 'above_60' ? '#047857' : '#ffffff',
+                              color: draftSlabChoice === 'above_60' ? '#ffffff' : '#334155',
+                              fontWeight: 800,
+                              fontSize: '0.68rem',
+                              cursor: 'pointer',
+                              whiteSpace: 'nowrap'
+                            }}
+                          >
+                            {draftSlabChoice === 'above_60' ? '✓ ' : ''}Above 60&quot;
+                          </button>
+                        </div>
+                      </div>
                     )}
-                    <button
-                      type="button"
-                      tabIndex={-1}
-                      aria-label="Remove sub log row"
-                      onClick={() =>
-                        setSubLogDrafts((prev) => prev.filter((row) => row.id !== draft.id))
-                      }
-                      style={{
-                        border: 'none',
-                        background: 'transparent',
-                        color: '#b45309',
-                        cursor: 'pointer',
-                        padding: '2px',
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        flexShrink: 0
-                      }}
-                    >
-                      <X size={14} />
-                    </button>
                   </div>
                 );
               })}
+            </div>
+          )}
+
+          {/* Popup Slab Choice when main Quick Entry girth is >= 58" and < 60" */}
+          {isMain58Eligible && (
+            <div
+              style={{
+                marginTop: '0.35rem',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: '0.35rem',
+                padding: '0.3rem 0.45rem',
+                borderRadius: '8px',
+                backgroundColor: '#eff6ff',
+                border: '1.5px solid #93c5fd'
+              }}
+            >
+              <span style={{ fontSize: '0.72rem', fontWeight: 800, color: '#1e3a8a', whiteSpace: 'nowrap' }}>
+                Slab ({formatValue(liveCalc.girthInches, 1)}&quot;):
+              </span>
+              <div style={{ display: 'flex', gap: '0.3rem', flex: 1, justifyContent: 'flex-end' }}>
+                <button
+                  type="button"
+                  tabIndex={-1}
+                  onClick={() => setQuickSlabOverride('above_58')}
+                  style={{
+                    flex: 1,
+                    maxWidth: '125px',
+                    padding: '0.26rem 0.45rem',
+                    borderRadius: '6px',
+                    border: quickSlabOverride === 'above_58' ? '1.5px solid #1d4ed8' : '1px solid #cbd5e1',
+                    backgroundColor: quickSlabOverride === 'above_58' ? '#1d4ed8' : '#ffffff',
+                    color: quickSlabOverride === 'above_58' ? '#ffffff' : '#334155',
+                    fontWeight: 800,
+                    fontSize: '0.74rem',
+                    cursor: 'pointer',
+                    whiteSpace: 'nowrap'
+                  }}
+                >
+                  {quickSlabOverride === 'above_58' ? '✓ ' : ''}Above 58&quot;
+                </button>
+                <button
+                  type="button"
+                  tabIndex={-1}
+                  onClick={() => setQuickSlabOverride('above_60')}
+                  style={{
+                    flex: 1,
+                    maxWidth: '125px',
+                    padding: '0.26rem 0.45rem',
+                    borderRadius: '6px',
+                    border: quickSlabOverride === 'above_60' ? '1.5px solid #047857' : '1px solid #cbd5e1',
+                    backgroundColor: quickSlabOverride === 'above_60' ? '#047857' : '#ffffff',
+                    color: quickSlabOverride === 'above_60' ? '#ffffff' : '#334155',
+                    fontWeight: 800,
+                    fontSize: '0.74rem',
+                    cursor: 'pointer',
+                    whiteSpace: 'nowrap'
+                  }}
+                >
+                  {quickSlabOverride === 'above_60' ? '✓ ' : ''}Above 60&quot;
+                </button>
+              </div>
             </div>
           )}
 
@@ -987,6 +1147,14 @@ export const RoundLogTable: React.FC<RoundLogTableProps> = ({
               <span>{formatValue(liveCalc.volume, 4)} {outputUnit}</span>
               <span className="sep">&bull;</span>
               <span>1 Log</span>
+              {isMain58Eligible && (
+                <>
+                  <span className="sep">&bull;</span>
+                  <span style={{ color: quickSlabOverride === 'above_60' ? '#047857' : '#1d4ed8', fontWeight: 800 }}>
+                    {liveCalc.slab.label}
+                  </span>
+                </>
+              )}
             </div>
           )}
         </form>
@@ -1146,7 +1314,33 @@ export const RoundLogTable: React.FC<RoundLogTableProps> = ({
                       </td>
 
                       <td style={{ textAlign: 'center', fontFamily: 'var(--font-mono)', fontWeight: 700, color: 'var(--text-muted)', fontSize: '0.82rem' }}>
-                        {item.girthInches !== undefined ? `${formatValue(item.girthInches, 1)}"` : `${g}"`}
+                        <div>{item.girthInches !== undefined ? `${formatValue(item.girthInches, 1)}"` : `${g}"`}</div>
+                        {(() => {
+                          const rowGIn = item.girthInches !== undefined ? item.girthInches : g;
+                          if (rowGIn < 58 || rowGIn >= 60) return null;
+                          const is60 = item.slabId === 'above_60';
+                          return (
+                            <button
+                              type="button"
+                              onClick={() => handleToggle58Slab(index, is60 ? 'above_58' : 'above_60')}
+                              title="Click to switch invoice placement between Above 58&quot; and Above 60&quot;"
+                              style={{
+                                marginTop: '2px',
+                                padding: '1px 6px',
+                                borderRadius: '999px',
+                                border: `1px solid ${is60 ? '#059669' : '#2563eb'}`,
+                                backgroundColor: is60 ? '#ecfdf5' : '#eff6ff',
+                                color: is60 ? '#047857' : '#1d4ed8',
+                                fontSize: '0.64rem',
+                                fontWeight: 800,
+                                cursor: 'pointer',
+                                whiteSpace: 'nowrap'
+                              }}
+                            >
+                              {is60 ? '✓ Above 60"' : 'Above 58" ⇄ 60"'}
+                            </button>
+                          );
+                        })()}
                       </td>
 
                       <td style={{ textAlign: 'center', fontWeight: 800, color: 'var(--text-main)', padding: '0.2rem 0.05rem' }}>
@@ -1294,6 +1488,32 @@ export const RoundLogTable: React.FC<RoundLogTableProps> = ({
                     >
                       {item.woodType || 'Wood'}
                     </span>
+                    {(() => {
+                      const rowGIn = item.girthInches !== undefined ? item.girthInches : g;
+                      if (rowGIn < 58 || rowGIn >= 60) return null;
+                      const is60 = item.slabId === 'above_60';
+                      return (
+                        <button
+                          type="button"
+                          onClick={() => handleToggle58Slab(index, is60 ? 'above_58' : 'above_60')}
+                          style={{
+                            marginTop: '2px',
+                            padding: '0 4px',
+                            borderRadius: '4px',
+                            border: `1px solid ${is60 ? '#059669' : '#2563eb'}`,
+                            backgroundColor: is60 ? '#ecfdf5' : '#eff6ff',
+                            color: is60 ? '#047857' : '#1d4ed8',
+                            fontSize: '0.56rem',
+                            fontWeight: 800,
+                            cursor: 'pointer',
+                            whiteSpace: 'nowrap',
+                            lineHeight: 1.35
+                          }}
+                        >
+                          {is60 ? '✓ 60"+' : '58"+ ⇄ 60"'}
+                        </button>
+                      );
+                    })()}
                   </div>
 
                   {/* Measurements: Length input × Girth inputs (ft & in or single unit) */}

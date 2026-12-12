@@ -57,6 +57,7 @@ export type GirthSlabType =
   | 'above_24'
   | 'above_36'
   | 'above_48'
+  | 'above_58'
   | 'above_60';
 
 export interface RoundLogItem {
@@ -78,6 +79,7 @@ export interface RoundLogItem {
   cbm?: number;
   slabId?: GirthSlabType;
   slabLabel?: string;
+  slabOverride?: 'above_58' | 'above_60';
   outputUnit: RoundLogOutputUnit;
   inputUnit: RoundLogInputUnitType;
   rate?: number | '';

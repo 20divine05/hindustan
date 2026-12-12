@@ -19,7 +19,7 @@ export {
 
 export interface GirthSlabInfo {
   id: GirthSlabType;
-  label: string; // 'Upto 23"', 'Above 24"', 'Above 36"', 'Above 48"', 'Above 60"'
+  label: string; // 'Upto 23"', 'Above 24"', 'Above 36"', 'Above 48"', 'Above 58"', 'Above 60"'
   shortLabel: string;
   minGirthIn: number;
   maxGirthIn: number;
@@ -29,30 +29,52 @@ export const GIRTH_SLAB_LIST: GirthSlabInfo[] = [
   { id: 'upto_23', label: 'Upto 23"', shortLabel: '<=23"', minGirthIn: 0, maxGirthIn: 23 },
   { id: 'above_24', label: 'Above 24"', shortLabel: '24"-35"', minGirthIn: 24, maxGirthIn: 35.99 },
   { id: 'above_36', label: 'Above 36"', shortLabel: '36"-47"', minGirthIn: 36, maxGirthIn: 47.99 },
-  { id: 'above_48', label: 'Above 48"', shortLabel: '48"-59"', minGirthIn: 48, maxGirthIn: 59.99 },
+  { id: 'above_48', label: 'Above 48"', shortLabel: '48"-57"', minGirthIn: 48, maxGirthIn: 57.99 },
+  { id: 'above_58', label: 'Above 58"', shortLabel: '58"-59"', minGirthIn: 58, maxGirthIn: 59.99 },
   { id: 'above_60', label: 'Above 60"', shortLabel: '>=60"', minGirthIn: 60, maxGirthIn: Infinity }
 ];
 
 /**
- * Categorizes normalized girth in inches (G_in) into the 5 standard timber girth slabs:
+ * Categorizes normalized girth in inches (G_in) into the standard timber girth slabs:
  * 1. Upto 23"  (G_in <= 23)
  * 2. Above 24" (G_in > 23 && G_in < 36)
  * 3. Above 36" (G_in >= 36 && G_in < 48)
- * 4. Above 48" (G_in >= 48 && G_in < 60)
- * 5. Above 60" (G_in >= 60)
+ * 4. Above 48" (G_in >= 48 && G_in < 58)
+ * 5. Above 58" (G_in >= 58 && G_in < 60, or overridden to Above 60")
+ * 6. Above 60" (G_in >= 60)
  */
-export function getGirthSlab(girthInches: number): GirthSlabInfo {
+export function getGirthSlab(girthInches: number, slabOverride?: 'above_58' | 'above_60'): GirthSlabInfo {
   if (girthInches <= 23) {
     return GIRTH_SLAB_LIST[0]; // Upto 23"
   } else if (girthInches < 36) {
     return GIRTH_SLAB_LIST[1]; // Above 24" (> 23 && < 36)
   } else if (girthInches < 48) {
     return GIRTH_SLAB_LIST[2]; // Above 36" (>= 36 && < 48)
+  } else if (girthInches < 58) {
+    return GIRTH_SLAB_LIST[3]; // Above 48" (>= 48 && < 58)
   } else if (girthInches < 60) {
-    return GIRTH_SLAB_LIST[3]; // Above 48" (>= 48 && < 60)
+    return slabOverride === 'above_60' ? GIRTH_SLAB_LIST[5] : GIRTH_SLAB_LIST[4]; // Above 58" (or overridden to Above 60")
   } else {
-    return GIRTH_SLAB_LIST[4]; // Above 60" (>= 60)
+    return GIRTH_SLAB_LIST[5]; // Above 60" (>= 60)
   }
+}
+
+/**
+ * Resolves the effective slabId for a round log item, automatically upgrading
+ * legacy 58"-59.99" logs saved as above_48 into above_58 unless overridden to above_60.
+ */
+function normalizeRoundLogSlabId(
+  slabId: GirthSlabType | undefined,
+  girthInches: number | undefined,
+  slabOverride?: 'above_58' | 'above_60'
+): GirthSlabType | undefined {
+  if (girthInches !== undefined && girthInches >= 58 && girthInches < 60) {
+    if (slabOverride === 'above_60' || (slabOverride !== 'above_58' && slabId === 'above_60')) {
+      return 'above_60';
+    }
+    return 'above_58';
+  }
+  return slabId;
 }
 
 export const ROUND_LOG_INPUT_UNIT_OPTIONS: {
@@ -141,8 +163,9 @@ export function computeRoundLogDimensions(params: {
   pieces: number;
   inputUnit: RoundLogInputUnitType;
   outputUnit: RoundLogOutputUnit;
+  slabOverride?: 'above_58' | 'above_60';
 }): NormalizedRoundLogCalc {
-  const { girth, girthInPart = 0, length, pieces, inputUnit, outputUnit } = params;
+  const { girth, girthInPart = 0, length, pieces, inputUnit, outputUnit, slabOverride } = params;
   const p = pieces > 0 ? pieces : 1;
   const l = length > 0 ? length : 0;
 
@@ -196,7 +219,7 @@ export function computeRoundLogDimensions(params: {
   const roundedCft = Math.round(cft * 10000) / 10000;
   const roundedCbm = Math.round(cbm * 10000) / 10000;
   const volume = outputUnit === 'CFT' ? roundedCft : roundedCbm;
-  const slab = getGirthSlab(gIn);
+  const slab = getGirthSlab(gIn, slabOverride);
 
   return {
     girthInches: gIn,
@@ -219,7 +242,8 @@ export function calculateRoundLogRow(
   pieces: number | '',
   outputUnit: RoundLogOutputUnit = 'CFT',
   inputUnit: RoundLogInputUnitType = 'girth_in_length_ft',
-  girthInPart: number | '' = 0
+  girthInPart: number | '' = 0,
+  slabOverride?: 'above_58' | 'above_60'
 ): { volume: number; cft: number; cbm: number; girthInches: number; girthFtInStr: string; slab: GirthSlabInfo } {
   const g = typeof girth === 'number' ? girth : parseFloat(String(girth)) || 0;
   const gInP = typeof girthInPart === 'number' ? girthInPart : parseFloat(String(girthInPart)) || 0;
@@ -244,7 +268,8 @@ export function calculateRoundLogRow(
     length: l,
     pieces: p,
     inputUnit,
-    outputUnit
+    outputUnit,
+    slabOverride
   });
 
   return {
@@ -370,6 +395,7 @@ export function groupRoundLogsBySpeciesAndSlab(
       above_24: { pieces: 0, cft: 0, cbm: 0, volume: 0 },
       above_36: { pieces: 0, cft: 0, cbm: 0, volume: 0 },
       above_48: { pieces: 0, cft: 0, cbm: 0, volume: 0 },
+      above_58: { pieces: 0, cft: 0, cbm: 0, volume: 0 },
       above_60: { pieces: 0, cft: 0, cbm: 0, volume: 0 }
     }
   };
@@ -382,6 +408,7 @@ export function groupRoundLogsBySpeciesAndSlab(
       above_24: { slabId: 'above_24', slabLabel: 'Above 24"', pieces: 0, cft: 0, cbm: 0, volume: 0, items: [], subtotal: 0 },
       above_36: { slabId: 'above_36', slabLabel: 'Above 36"', pieces: 0, cft: 0, cbm: 0, volume: 0, items: [], subtotal: 0 },
       above_48: { slabId: 'above_48', slabLabel: 'Above 48"', pieces: 0, cft: 0, cbm: 0, volume: 0, items: [], subtotal: 0 },
+      above_58: { slabId: 'above_58', slabLabel: 'Above 58"', pieces: 0, cft: 0, cbm: 0, volume: 0, items: [], subtotal: 0 },
       above_60: { slabId: 'above_60', slabLabel: 'Above 60"', pieces: 0, cft: 0, cbm: 0, volume: 0, items: [], subtotal: 0 }
     };
 
@@ -400,7 +427,7 @@ export function groupRoundLogsBySpeciesAndSlab(
 
       let cftVal = typeof it.cft === 'number' && it.cft > 0 ? it.cft : 0;
       let cbmVal = typeof it.cbm === 'number' && it.cbm > 0 ? it.cbm : 0;
-      let slabIdVal = it.slabId;
+      let slabIdVal = normalizeRoundLogSlabId(it.slabId, it.girthInches, it.slabOverride);
 
       if (!slabIdVal || (cftVal === 0 && cbmVal === 0)) {
         const computed = computeRoundLogDimensions({
@@ -409,7 +436,8 @@ export function groupRoundLogsBySpeciesAndSlab(
           length: l,
           pieces: p,
           inputUnit: it.inputUnit || inputUnit,
-          outputUnit: it.outputUnit || outputUnit
+          outputUnit: it.outputUnit || outputUnit,
+          slabOverride: it.slabOverride
         });
         cftVal = computed.cft;
         cbmVal = computed.cbm;
@@ -423,8 +451,9 @@ export function groupRoundLogsBySpeciesAndSlab(
         it.volume = computed.volume;
       }
 
+      const safeSlabId = slabIdVal && slabs[slabIdVal] ? slabIdVal : 'above_48';
       const activeVol = outputUnit === 'CFT' ? cftVal : cbmVal;
-      const targetSlab = slabs[slabIdVal];
+      const targetSlab = slabs[safeSlabId];
       targetSlab.pieces += p;
       targetSlab.cft += cftVal;
       targetSlab.cbm += cbmVal;
@@ -437,16 +466,16 @@ export function groupRoundLogsBySpeciesAndSlab(
       spTotalVolume += activeVol;
 
       // Slab key rate
-      const rateKey = `${woodType}__${slabIdVal}`;
+      const rateKey = `${woodType}__${safeSlabId}`;
       const slabRate = slabRates[rateKey] ?? (typeof it.rate === 'number' ? it.rate : 0);
       const rowAmt = slabRate > 0 ? Math.round(activeVol * slabRate * 100) / 100 : (it.amount || 0);
       spTotalAmount += rowAmt;
 
       // Overall slab accumulation
-      overallTotals.slabs[slabIdVal].pieces += p;
-      overallTotals.slabs[slabIdVal].cft += cftVal;
-      overallTotals.slabs[slabIdVal].cbm += cbmVal;
-      overallTotals.slabs[slabIdVal].volume += activeVol;
+      overallTotals.slabs[safeSlabId].pieces += p;
+      overallTotals.slabs[safeSlabId].cft += cftVal;
+      overallTotals.slabs[safeSlabId].cbm += cbmVal;
+      overallTotals.slabs[safeSlabId].volume += activeVol;
     }
 
     // Assign rates and subtotals per slab
@@ -552,7 +581,8 @@ export function groupRoundLogsBySlabFirst(
     { id: 'upto_23', title: 'UPTO 23"', rangeLabel: 'G_in ≤ 23"' },
     { id: 'above_24', title: 'ABOVE 24"', rangeLabel: '23" < G_in < 36"' },
     { id: 'above_36', title: 'ABOVE 36"', rangeLabel: '36" ≤ G_in < 48"' },
-    { id: 'above_48', title: 'ABOVE 48"', rangeLabel: '48" ≤ G_in < 60"' },
+    { id: 'above_48', title: 'ABOVE 48"', rangeLabel: '48" ≤ G_in < 58"' },
+    { id: 'above_58', title: 'ABOVE 58"', rangeLabel: '58" ≤ G_in < 60"' },
     { id: 'above_60', title: 'ABOVE 60"', rangeLabel: 'G_in ≥ 60"' },
   ];
 
@@ -564,7 +594,7 @@ export function groupRoundLogsBySlabFirst(
     const p = typeof it.pieces === 'number' && it.pieces > 0 ? it.pieces : 1;
     const itemInputUnit = it.inputUnit || inputUnit;
 
-    let slabId = it.slabId;
+    let slabId = normalizeRoundLogSlabId(it.slabId, it.girthInches, it.slabOverride);
     let cft = typeof it.cft === 'number' && it.cft > 0 ? it.cft : 0;
     let cbm = typeof it.cbm === 'number' && it.cbm > 0 ? it.cbm : 0;
     let gInches = it.girthInches;
@@ -577,7 +607,8 @@ export function groupRoundLogsBySlabFirst(
         length: l,
         pieces: p,
         inputUnit: itemInputUnit,
-        outputUnit
+        outputUnit,
+        slabOverride: it.slabOverride
       });
       slabId = comp.slab.id;
       cft = comp.cft;
@@ -832,7 +863,8 @@ export function groupRoundLogsBySpeciesFirst(
     { id: 'upto_23', title: 'Upto 23"', rangeLabel: '≤23"' },
     { id: 'above_24', title: 'Above 24"', rangeLabel: '24"–35.99"' },
     { id: 'above_36', title: 'Above 36"', rangeLabel: '36"–47.99"' },
-    { id: 'above_48', title: 'Above 48"', rangeLabel: '48"–59.99"' },
+    { id: 'above_48', title: 'Above 48"', rangeLabel: '48"–57.99"' },
+    { id: 'above_58', title: 'Above 58"', rangeLabel: '58"–59.99"' },
     { id: 'above_60', title: 'Above 60"', rangeLabel: '≥60"' },
   ];
 
@@ -853,7 +885,7 @@ export function groupRoundLogsBySpeciesFirst(
     const p = typeof it.pieces === 'number' && it.pieces > 0 ? it.pieces : 1;
     const itemInputUnit = it.inputUnit || inputUnit;
 
-    let slabId = it.slabId;
+    let slabId = normalizeRoundLogSlabId(it.slabId, it.girthInches, it.slabOverride);
     let cft = typeof it.cft === 'number' && it.cft > 0 ? it.cft : 0;
     let cbm = typeof it.cbm === 'number' && it.cbm > 0 ? it.cbm : 0;
     let gInches = it.girthInches;
@@ -866,7 +898,8 @@ export function groupRoundLogsBySpeciesFirst(
         length: l,
         pieces: p,
         inputUnit: itemInputUnit,
-        outputUnit
+        outputUnit,
+        slabOverride: it.slabOverride
       });
       slabId = comp.slab.id;
       cft = comp.cft;
