@@ -19,7 +19,7 @@ export default async function handler(req: any, res: any) {
   }
 
   const cleanGstin = gstin.trim().toUpperCase();
-  const apiKey = process.env.GSTIN_API_KEY || 'gak_d8708a67ae8f44ca9b09f11d602c9041';
+  const apiKey = process.env.GSTIN_API_KEY || 'gak_5fb6429f13c54e27b61584c5190bc25b';
 
   try {
     const apiRes = await fetch(`https://www.gstinapi.in/v1/gstin/${cleanGstin}`, {

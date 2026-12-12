@@ -16,7 +16,7 @@ export default defineConfig({
           return `/v1/gstin/${gstin}`;
         },
         headers: {
-          'x-api-key': 'gak_d8708a67ae8f44ca9b09f11d602c9041'
+          'x-api-key': 'gak_5fb6429f13c54e27b61584c5190bc25b'
         }
       }
     }

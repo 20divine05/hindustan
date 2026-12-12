@@ -30,7 +30,44 @@ export interface GstinApiResponse {
   message?: string;
 }
 
-const DEFAULT_GSTIN_API_KEY = 'gak_d8708a67ae8f44ca9b09f11d602c9041';
+/**
+ * Strips whitespace/punctuation and caps a GSTIN string to 15 uppercase alphanumeric characters.
+ */
+export function sanitizeGstinInput(raw: string): string {
+  return raw.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 15);
+}
+
+/**
+ * Picks the best display name (trade name preferred over legal name) from a GSTIN payload.
+ */
+export function extractGstinCompanyName(data: GstinData): string {
+  if (data.trade_name && data.trade_name.trim().length > 0) {
+    return data.trade_name.trim();
+  }
+  return (data.legal_name || '').trim();
+}
+
+/**
+ * Formats a full address string from GSTIN API fields.
+ */
+export function extractGstinAddress(data: GstinData): string {
+  if (data.address && data.address.trim()) {
+    return data.address.trim();
+  }
+  if (!data.address_details) return '';
+  const parts = [
+    data.address_details.building_number,
+    data.address_details.building_name,
+    data.address_details.street,
+    data.address_details.locality,
+    data.address_details.city || data.address_details.district || data.city,
+    data.address_details.state,
+    data.address_details.pincode || data.pincode
+  ].filter(Boolean);
+  return parts.join(', ');
+}
+
+const DEFAULT_GSTIN_API_KEY = 'gak_5fb6429f13c54e27b61584c5190bc25b';
 
 /**
  * Fetches company and taxpayer details from gstinapi.in using the provided API key.

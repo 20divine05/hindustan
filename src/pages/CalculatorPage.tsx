@@ -62,7 +62,12 @@ const PrintableProformaInvoice = lazy(() =>
 import { resolveBusinessSettings } from '../utils/businessSettings';
 import { dbService, generateId, normalizeDefaultSheetName, sanitizeAndComputeSheet } from '../services/db';
 import { useAuth } from '../contexts/AuthContext';
-import { fetchGstinDetails } from '../services/gstinService';
+import {
+  extractGstinAddress,
+  extractGstinCompanyName,
+  fetchGstinDetails,
+  sanitizeGstinInput
+} from '../services/gstinService';
 import {
   attachPageHideFlush,
   clearAllCalculatorSession,
@@ -260,7 +265,9 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
   const [voucherType, setVoucherType] = useState<'sales' | 'purchase'>(seedSheet?.voucherType || 'sales');
 
   // Step 2: Customer Type & Creator Tracking (internal office tracking, excluded from invoice)
-  const [customerType, setCustomerType] = useState<'b2b' | 'b2c'>(seedSheet?.customerType || 'b2c');
+  const [customerType, setCustomerType] = useState<'b2b' | 'b2c'>(
+    seedSheet?.customerGstin?.trim() ? 'b2b' : (seedSheet?.customerType || 'b2c')
+  );
   const [createdByName, setCreatedByName] = useState<string>(seedSheet?.createdByName || activeStaffName || '');
   const [invoiceStartedAt, setInvoiceStartedAt] = useState<string>(
     () => seedSheet?.invoiceStartedAt || seedSheet?.createdAt || new Date().toISOString()
@@ -509,7 +516,7 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
       setSheetName(normalizeDefaultSheetName(sheetToEdit.sheetName) || 'K Timber Tally Sheet');
       isConfirmedRef.current = Boolean(sheetToEdit.isConfirmed);
       setVoucherType(sheetToEdit.voucherType || 'sales');
-      setCustomerType(sheetToEdit.customerType || 'b2c');
+      setCustomerType(sheetToEdit.customerGstin?.trim() ? 'b2b' : (sheetToEdit.customerType || 'b2c'));
       setCreatedByName(sheetToEdit.createdByName || activeStaffName || '');
       setInvoiceStartedAt(sheetToEdit.invoiceStartedAt || sheetToEdit.createdAt || new Date().toISOString());
       setCustomerName(sheetToEdit.customerName || '');
@@ -706,10 +713,37 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
     }
   };
 
+  // Handle GSTIN typing/pasting: auto-switches B2C -> B2B, sets state/code, and auto-fetches on 15 chars
+  const handleCustomerGstinChange = (rawVal: string) => {
+    const clean = sanitizeGstinInput(rawVal);
+    const prevClean = sanitizeGstinInput(customerGstin);
+    setCustomerGstin(clean);
+
+    if (clean.length > 0) {
+      setCustomerType('b2b');
+      const code = clean.slice(0, 2);
+      if (code.length === 2 && INDIAN_GST_STATES[code]) {
+        const matchedState = INDIAN_GST_STATES[code];
+        setCustomerState(matchedState);
+        setDestination(matchedState.toUpperCase());
+        setCustomerStateCode(code);
+      }
+      if (clean.length === 15 && clean !== prevClean) {
+        void handleSearchGst(clean);
+      }
+    } else {
+      setCustomerType('b2c');
+      setGstSearchNotice(null);
+    }
+  };
+
   // B2B GST Search & Auto-Fill from https://www.gstinapi.in
   const handleSearchGst = async (overrideGstin?: string) => {
     const raw = overrideGstin !== undefined ? overrideGstin : customerGstin;
-    const clean = raw.trim().toUpperCase();
+    const clean = sanitizeGstinInput(raw);
+    if (clean.length > 0) {
+      setCustomerType('b2b');
+    }
     if (!clean || clean.length < 2) {
       setGstSearchNotice('Please enter a valid 15-character GSTIN (e.g. 29APYPK6256P1ZL).');
       return;
@@ -718,10 +752,8 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
     const code = clean.slice(0, 2);
     const matchedState = INDIAN_GST_STATES[code] || customerState || 'Karnataka';
     setCustomerState(matchedState);
+    setDestination(matchedState.toUpperCase());
     setCustomerStateCode(code);
-    if (!destination || destination === 'BANGLORE') {
-      setDestination(matchedState.toUpperCase());
-    }
 
     if (clean.length !== 15) {
       setGstSearchNotice(`State identified: ${matchedState} (${code}). Please enter the full 15-digit GSTIN to fetch details.`);
@@ -736,40 +768,21 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
 
       if (res.success && res.data) {
         const d = res.data;
-        const companyName = (d.trade_name && d.trade_name.trim().length > 0)
-          ? d.trade_name.trim()
-          : (d.legal_name || '').trim();
-
+        const companyName = extractGstinCompanyName(d);
         if (companyName) {
           setCustomerName(companyName);
         }
 
-        // Format address from data
-        let formattedAddress = '';
-        if (d.address && d.address.trim()) {
-          formattedAddress = d.address.trim();
-        } else if (d.address_details) {
-          const parts = [
-            d.address_details.building_number,
-            d.address_details.building_name,
-            d.address_details.street,
-            d.address_details.locality,
-            d.address_details.city || d.city,
-            d.address_details.state,
-            d.address_details.pincode || d.pincode
-          ].filter(Boolean);
-          formattedAddress = parts.join(', ');
-        }
-
+        const formattedAddress = extractGstinAddress(d);
         if (formattedAddress) {
           setCustomerAddress(formattedAddress);
         }
 
-        if (d.state_code) {
-          const stateFromApi = INDIAN_GST_STATES[d.state_code] || d.address_details?.state || matchedState;
-          setCustomerState(stateFromApi);
-          setCustomerStateCode(d.state_code);
-        }
+        const resolvedCode = d.state_code || code;
+        const resolvedState = INDIAN_GST_STATES[resolvedCode] || d.address_details?.state || matchedState;
+        setCustomerState(resolvedState);
+        setDestination(resolvedState.toUpperCase());
+        setCustomerStateCode(resolvedCode);
 
         const statusTag = d.status ? ` • Status: ${d.status}` : '';
         const typeTag = d.taxpayer_type ? ` (${d.taxpayer_type})` : '';
@@ -782,9 +795,10 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
             phone: customerPhone,
             address: formattedAddress || customerAddress,
             gstin: clean,
-            state: customerState,
-            stateCode: code
+            state: resolvedState,
+            stateCode: resolvedCode
           });
+          knownCustomersCacheRef.current = null;
         }
       } else {
         // Fallback to local saved customers check if offline or not in API
@@ -808,8 +822,8 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
 
   // Consignee (Ship To) GST search
   const handleSearchConsigneeGst = async (gstinOverride?: string) => {
-    const rawGst = (gstinOverride || consigneeGstin).trim().toUpperCase();
-    const clean = rawGst.replace(/[^A-Z0-9]/g, '');
+    const rawGst = gstinOverride !== undefined ? gstinOverride : consigneeGstin;
+    const clean = sanitizeGstinInput(rawGst);
 
     if (!clean || clean.length < 2) {
       setShipToGstNotice('Please enter a valid 15-character GSTIN (e.g. 29APYPK6256P1ZL).');
@@ -834,39 +848,20 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
 
       if (res.success && res.data) {
         const d = res.data;
-        const companyName = (d.trade_name && d.trade_name.trim().length > 0)
-          ? d.trade_name.trim()
-          : (d.legal_name || '').trim();
-
+        const companyName = extractGstinCompanyName(d);
         if (companyName) {
           setConsigneeName(companyName);
         }
 
-        let formattedAddress = '';
-        if (d.address && d.address.trim()) {
-          formattedAddress = d.address.trim();
-        } else if (d.address_details) {
-          const parts = [
-            d.address_details.building_number,
-            d.address_details.building_name,
-            d.address_details.street,
-            d.address_details.locality,
-            d.address_details.city || d.city,
-            d.address_details.state,
-            d.address_details.pincode || d.pincode
-          ].filter(Boolean);
-          formattedAddress = parts.join(', ');
-        }
-
+        const formattedAddress = extractGstinAddress(d);
         if (formattedAddress) {
           setConsigneeAddress(formattedAddress);
         }
 
-        if (d.state_code) {
-          const stateFromApi = INDIAN_GST_STATES[d.state_code] || d.address_details?.state || matchedState;
-          setConsigneeState(stateFromApi);
-          setConsigneeStateCode(d.state_code);
-        }
+        const resolvedCode = d.state_code || code;
+        const resolvedState = INDIAN_GST_STATES[resolvedCode] || d.address_details?.state || matchedState;
+        setConsigneeState(resolvedState);
+        setConsigneeStateCode(resolvedCode);
 
         const statusTag = d.status ? ` • Status: ${d.status}` : '';
         const typeTag = d.taxpayer_type ? ` (${d.taxpayer_type})` : '';
@@ -2021,10 +2016,10 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
             ========================================================================= */}
         {currentStep === 3 && (
           <div className="card calc-step-card">
-            {/* Top Indicator: Bill To */}
+            {/* Top Indicator: Bill To (Auto-switches B2C <-> B2B when GST is entered) */}
             <div style={{
               display: 'flex',
-              justifyContent: 'flex-start',
+              justifyContent: 'space-between',
               alignItems: 'center',
               paddingBottom: '0.45rem',
               borderBottom: '1px solid var(--border-light, #e2e8f0)',
@@ -2048,573 +2043,302 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
               }}>
                 BILL TO ({customerType.toUpperCase()})
               </span>
+              <span style={{
+                fontSize: '0.72rem',
+                fontWeight: 800,
+                color: customerType === 'b2b' ? '#1d4ed8' : '#64748b'
+              }}>
+                {customerType === 'b2b' ? '✓ B2B GST Mode Active' : 'Enter GST below for B2B'}
+              </span>
             </div>
 
-            {/* Customer Inputs Form */}
-            {customerType === 'b2b' ? (
-              /* =========================================================================
-                 B2B ORDER:
-                 1. Phone Number (Top)
-                 2. GST Number Fetching
-                 3. Company / Firm Name
-                 4. Address / Delivery Site
-                 5. Remaining Things (State & Code, Ref Number & Date)
-                 ========================================================================= */
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
-                {/* 1. Phone Number (Top) */}
-                <div style={{ position: 'relative' }}>
-                  <label style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.85rem', fontWeight: 800, color: 'var(--text-main)', marginBottom: '0.25rem' }}>
-                    <Phone size={14} color="var(--primary-600)" /> Phone Number: <span style={{ color: '#dc2626' }}>*</span>
-                  </label>
-                  <input
-                    ref={billToPhoneInputRef}
-                    type="tel"
-                    required
-                    className="calc-input"
-                    value={customerPhone}
-                    onChange={(e) => handlePhoneInputChange(e.target.value)}
-                    onFocus={() => {
-                      if (customerPhone.trim().length >= 2) {
-                        const digits = customerPhone.replace(/\D/g, '');
-                        const all = getAllKnownCustomers();
-                        const matches = all.filter(c => (c.phone || '').replace(/\D/g, '').includes(digits));
-                        setPhoneSuggestions(matches);
-                        setShowPhoneSuggestions(matches.length > 0);
-                      }
-                    }}
-                    onBlur={() => {
-                      setTimeout(() => setShowPhoneSuggestions(false), 250);
-                      persistCurrentCustomer();
-                    }}
+            {/* Unified Customer Inputs Form (preserves input focus when auto-switching B2C -> B2B) */}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
+              {/* 1. Phone Number (Top, Compulsory) */}
+              <div style={{ position: 'relative' }}>
+                <label style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.85rem', fontWeight: 800, color: 'var(--text-main)', marginBottom: '0.25rem' }}>
+                  <Phone size={14} color="var(--primary-600)" /> Phone Number: <span style={{ color: '#dc2626' }}>*</span>
+                </label>
+                <input
+                  ref={billToPhoneInputRef}
+                  type="tel"
+                  required
+                  className="calc-input"
+                  value={customerPhone}
+                  onChange={(e) => handlePhoneInputChange(e.target.value)}
+                  onFocus={() => {
+                    if (customerPhone.trim().length >= 2) {
+                      const digits = customerPhone.replace(/\D/g, '');
+                      const all = getAllKnownCustomers();
+                      const matches = all.filter(c => (c.phone || '').replace(/\D/g, '').includes(digits));
+                      setPhoneSuggestions(matches);
+                      setShowPhoneSuggestions(matches.length > 0);
+                    }
+                  }}
+                  onBlur={() => {
+                    setTimeout(() => setShowPhoneSuggestions(false), 250);
+                    persistCurrentCustomer();
+                  }}
+                  style={{
+                    fontWeight: 700,
+                    fontSize: '0.92rem',
+                    color: 'var(--text-main)',
+                    width: '100%',
+                    boxSizing: 'border-box',
+                    ...(billToPhoneError ? { borderColor: '#dc2626' } : {})
+                  }}
+                  placeholder="📞"
+                />
+                {billToPhoneError && (
+                  <div style={{ color: '#dc2626', fontSize: '0.78rem', fontWeight: 700, marginTop: '0.25rem' }}>
+                    {billToPhoneError}
+                  </div>
+                )}
+                {/* Phone Suggestions */}
+                {showPhoneSuggestions && phoneSuggestions.length > 0 && (
+                  <div
                     style={{
-                      fontWeight: 700,
-                      fontSize: '0.92rem',
-                      color: 'var(--text-main)',
-                      width: '100%',
-                      boxSizing: 'border-box',
-                      ...(billToPhoneError ? { borderColor: '#dc2626' } : {})
+                      position: 'absolute',
+                      top: '100%',
+                      left: 0,
+                      right: 0,
+                      zIndex: 9999,
+                      backgroundColor: '#ffffff',
+                      border: '1.5px solid #94a3b8',
+                      borderRadius: '6px',
+                      boxShadow: '0 12px 28px rgba(0, 0, 0, 0.22), 0 2px 6px rgba(0, 0, 0, 0.12)',
+                      maxHeight: '220px',
+                      overflowY: 'auto',
+                      marginTop: '4px'
                     }}
-                    placeholder="📞"
-                  />
-                  {billToPhoneError && (
-                    <div style={{ color: '#dc2626', fontSize: '0.78rem', fontWeight: 700, marginTop: '0.25rem' }}>
-                      {billToPhoneError}
+                  >
+                    <div style={{ padding: '0.35rem 0.65rem', fontSize: '0.72rem', fontWeight: 800, color: '#475569', backgroundColor: '#f8fafc', borderBottom: '1px solid #e2e8f0' }}>
+                      Saved Contacts (Click to auto-fill)
                     </div>
-                  )}
-                  {/* Phone Suggestions */}
-                  {showPhoneSuggestions && phoneSuggestions.length > 0 && (
-                    <div
-                      style={{
-                        position: 'absolute',
-                        top: '100%',
-                        left: 0,
-                        right: 0,
-                        zIndex: 9999,
-                        backgroundColor: '#ffffff',
-                        border: '1.5px solid #94a3b8',
-                        borderRadius: '6px',
-                        boxShadow: '0 12px 28px rgba(0, 0, 0, 0.22), 0 2px 6px rgba(0, 0, 0, 0.12)',
-                        maxHeight: '220px',
-                        overflowY: 'auto',
-                        marginTop: '4px'
-                      }}
-                    >
-                      <div style={{ padding: '0.35rem 0.65rem', fontSize: '0.72rem', fontWeight: 800, color: '#475569', backgroundColor: '#f8fafc', borderBottom: '1px solid #e2e8f0' }}>
-                        Saved Contacts (Click to auto-fill)
-                      </div>
-                      {phoneSuggestions.map((c, i) => (
-                        <div
-                          key={i}
-                          onMouseDown={() => handleSelectCustomer(c)}
-                          onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = '#f1f5f9')}
-                          onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = '#ffffff')}
-                          style={{
-                            padding: '0.5rem 0.65rem',
-                            cursor: 'pointer',
-                            backgroundColor: '#ffffff',
-                            borderBottom: i < phoneSuggestions.length - 1 ? '1px solid #e2e8f0' : 'none',
-                            transition: 'background 0.15s ease'
-                          }}
-                        >
-                          <div style={{ fontWeight: 800, fontSize: '0.85rem', color: '#0f172a' }}>
-                            {c.name}
-                          </div>
-                          <div style={{ fontSize: '0.74rem', color: '#64748b', display: 'flex', gap: '0.65rem', marginTop: '0.1rem', flexWrap: 'wrap', fontWeight: 600 }}>
-                            {c.phone && <span>📞 {c.phone}</span>}
-                            {c.gstin && <span style={{ fontWeight: 700, color: 'var(--primary-700)' }}>GST: {c.gstin}</span>}
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-
-                {/* 2. 15-Digit GST Number Fetching */}
-                <div className="calc-gst-search-box" style={{ margin: 0 }}>
-                  <div className="calc-gst-search-header">
-                    <label className="calc-gst-search-label" style={{ fontWeight: 800, fontSize: '0.85rem' }}>
-                      <ShieldCheck size={15} color="var(--primary-600)" /> 15-Digit GST Number:
-                    </label>
-                    <span className="calc-gst-live-badge" style={{ fontWeight: 800 }}>
-                      Live GSTIN API Powered
-                    </span>
-                  </div>
-                  <div className="calc-gst-search-row">
-                    <input
-                      type="text"
-                      value={customerGstin}
-                      onChange={(e) => {
-                        const val = e.target.value.toUpperCase();
-                        setCustomerGstin(val);
-                        if (val.length === 15 && val !== customerGstin) {
-                          handleSearchGst(val);
-                        }
-                      }}
-                      maxLength={15}
-                      className="calc-gst-input"
-                      placeholder="📄"
-                      style={{ fontWeight: 700, fontSize: '0.92rem', color: 'var(--text-main)' }}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') {
-                          e.preventDefault();
-                          handleSearchGst();
-                        }
-                      }}
-                    />
-                    <button
-                      type="button"
-                      className="btn btn-primary calc-gst-btn"
-                      onClick={() => handleSearchGst()}
-                      disabled={isGstSearching || !customerGstin.trim()}
-                      style={{ fontWeight: 800 }}
-                    >
-                      <Search size={15} />
-                      <span>{isGstSearching ? 'Fetching...' : 'Fetch Details'}</span>
-                    </button>
-                  </div>
-
-                  {gstSearchNotice && (
-                    <div style={{ marginTop: '0.4rem', fontSize: '0.78rem', fontWeight: 800, color: gstSearchNotice.startsWith('✓') ? '#15803d' : '#b45309' }}>
-                      {gstSearchNotice}
-                    </div>
-                  )}
-                </div>
-
-                {/* 3. Company / Firm Name */}
-                <div style={{ position: 'relative' }}>
-                  <label style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.85rem', fontWeight: 800, color: 'var(--text-main)', marginBottom: '0.25rem' }}>
-                    <User size={14} color="var(--primary-600)" /> Company / Firm Name:
-                  </label>
-                  <input
-                    type="text"
-                    value={customerName}
-                    onChange={(e) => handleCustomerNameInputChange(e.target.value)}
-                    onFocus={() => {
-                      if (customerName.trim().length >= 1) {
-                        const all = getAllKnownCustomers();
-                        const q = customerName.trim().toLowerCase();
-                        const matches = all.filter(c => c.name.toLowerCase().includes(q));
-                        setCustomerSuggestions(matches);
-                        setShowCustomerSuggestions(matches.length > 0);
-                      }
-                    }}
-                    onBlur={() => {
-                      setTimeout(() => setShowCustomerSuggestions(false), 250);
-                      persistCurrentCustomer();
-                    }}
-                    autoComplete="off"
-                    placeholder="👤"
-                    style={{ fontWeight: 700, fontSize: '0.92rem', color: 'var(--text-main)', width: '100%', boxSizing: 'border-box' }}
-                  />
-
-                  {/* Autocomplete Suggestions */}
-                  {showCustomerSuggestions && customerSuggestions.length > 0 && (
-                    <div
-                      style={{
-                        position: 'absolute',
-                        top: '100%',
-                        left: 0,
-                        right: 0,
-                        zIndex: 9999,
-                        backgroundColor: '#ffffff',
-                        border: '1.5px solid #94a3b8',
-                        borderRadius: '6px',
-                        boxShadow: '0 12px 28px rgba(0, 0, 0, 0.22), 0 2px 6px rgba(0, 0, 0, 0.12)',
-                        maxHeight: '220px',
-                        overflowY: 'auto',
-                        marginTop: '4px'
-                      }}
-                    >
-                      <div style={{ padding: '0.35rem 0.65rem', fontSize: '0.72rem', fontWeight: 800, color: '#475569', backgroundColor: '#f8fafc', borderBottom: '1px solid #e2e8f0' }}>
-                        Saved Companies (Click to auto-fill)
-                      </div>
-                      {customerSuggestions.map((c, i) => (
-                        <div
-                          key={i}
-                          onMouseDown={() => handleSelectCustomer(c)}
-                          onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = '#f1f5f9')}
-                          onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = '#ffffff')}
-                          style={{
-                            padding: '0.5rem 0.65rem',
-                            cursor: 'pointer',
-                            backgroundColor: '#ffffff',
-                            borderBottom: i < customerSuggestions.length - 1 ? '1px solid #e2e8f0' : 'none',
-                            transition: 'background 0.15s ease'
-                          }}
-                        >
-                          <div style={{ fontWeight: 800, fontSize: '0.85rem', color: '#0f172a' }}>
-                            {c.name}
-                          </div>
-                          <div style={{ fontSize: '0.74rem', color: '#64748b', display: 'flex', gap: '0.65rem', marginTop: '0.1rem', flexWrap: 'wrap', fontWeight: 600 }}>
-                            {c.phone && <span>📞 {c.phone}</span>}
-                            {c.gstin && <span style={{ fontWeight: 700, color: 'var(--primary-700)' }}>GST: {c.gstin}</span>}
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-
-                {/* 4. Address / Delivery Site */}
-                <div>
-                  <label style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.85rem', fontWeight: 800, color: 'var(--text-main)', marginBottom: '0.25rem' }}>
-                    <MapPin size={14} color="var(--primary-600)" /> Address / Delivery Site:
-                  </label>
-                  <textarea
-                    rows={1}
-                    className="calc-address-textarea"
-                    value={customerAddress}
-                    onChange={(e) => setCustomerAddress(e.target.value)}
-                    onBlur={persistCurrentCustomer}
-                    placeholder="📍"
-                    style={{ fontWeight: 700, fontSize: '0.9rem', color: 'var(--text-main)', width: '100%', boxSizing: 'border-box' }}
-                  />
-                </div>
-
-                {/* 5. Remaining Things: State & Code, Ref & Date */}
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '0.65rem' }}>
-                  {/* State & Code */}
-                  <div>
-                    <label style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.85rem', fontWeight: 800, color: 'var(--text-main)', marginBottom: '0.25rem' }}>
-                      <Truck size={14} color="var(--primary-600)" /> State / Code:
-                    </label>
-                    <div style={{ display: 'flex', gap: '0.4rem' }}>
-                      <input
-                        type="text"
-                        value={destination}
-                        placeholder="🚚"
-                        onChange={(e) => {
-                          setDestination(e.target.value);
-                          setCustomerState(e.target.value);
+                    {phoneSuggestions.map((c, i) => (
+                      <div
+                        key={i}
+                        onMouseDown={() => handleSelectCustomer(c)}
+                        onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = '#f1f5f9')}
+                        onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = '#ffffff')}
+                        style={{
+                          padding: '0.5rem 0.65rem',
+                          cursor: 'pointer',
+                          backgroundColor: '#ffffff',
+                          borderBottom: i < phoneSuggestions.length - 1 ? '1px solid #e2e8f0' : 'none',
+                          transition: 'background 0.15s ease'
                         }}
-                        onBlur={persistCurrentCustomer}
-                        style={{ flex: 2, fontWeight: 700, fontSize: '0.9rem', color: 'var(--text-main)' }}
-                      />
-                      <input
-                        type="text"
-                        value={customerStateCode}
-                        onChange={(e) => setCustomerStateCode(e.target.value)}
-                        onBlur={persistCurrentCustomer}
-                        placeholder="🔢"
-                        style={{ width: '55px', textAlign: 'center', fontWeight: 700, fontSize: '0.9rem', color: 'var(--text-main)' }}
-                      />
-                    </div>
-                  </div>
-
-                  {/* Ref & Date */}
-                  <div className="calc-ref-date-row" style={{ margin: 0 }}>
-                    <div>
-                      <label style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.85rem', fontWeight: 800, color: 'var(--text-main)', marginBottom: '0.25rem' }}>
-                        <Hash size={14} color="var(--primary-600)" /> Ref Number:
-                      </label>
-                      <input
-                        type="text"
-                        value={referenceNumber}
-                        onChange={(e) => setReferenceNumber(e.target.value)}
-                        placeholder="#"
-                        style={{ fontWeight: 700, fontSize: '0.9rem', color: 'var(--text-main)' }}
-                      />
-                    </div>
-
-                    <div>
-                      <label style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.85rem', fontWeight: 800, color: 'var(--text-main)', marginBottom: '0.25rem' }}>
-                        <Calendar size={14} color="var(--primary-600)" /> Date:
-                      </label>
-                      <input
-                        type="date"
-                        value={measurementDate}
-                        onChange={(e) => setMeasurementDate(e.target.value)}
-                        style={{ fontWeight: 700, fontSize: '0.9rem', color: 'var(--text-main)' }}
-                      />
-                    </div>
-                  </div>
-                </div>
-              </div>
-            ) : (
-              /* =========================================================================
-                 B2C ORDER:
-                 1. Phone Number (Top, Compulsory)
-                 2. GST Number (Optional)
-                 3. Customer Name
-                 4. Address / Delivery Site
-                 5. Remaining Things (State / Code, Ref Number, Date)
-                 ========================================================================= */
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
-                {/* 1. Phone Number (Top, Compulsory) */}
-                <div style={{ position: 'relative' }}>
-                  <label style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.85rem', fontWeight: 800, color: 'var(--text-main)', marginBottom: '0.25rem' }}>
-                    <Phone size={14} color="var(--primary-600)" /> Phone Number: <span style={{ color: '#dc2626' }}>*</span>
-                  </label>
-                  <input
-                    ref={billToPhoneInputRef}
-                    type="tel"
-                    required
-                    className="calc-input"
-                    value={customerPhone}
-                    onChange={(e) => handlePhoneInputChange(e.target.value)}
-                    onFocus={() => {
-                      if (customerPhone.trim().length >= 2) {
-                        const digits = customerPhone.replace(/\D/g, '');
-                        const all = getAllKnownCustomers();
-                        const matches = all.filter(c => (c.phone || '').replace(/\D/g, '').includes(digits));
-                        setPhoneSuggestions(matches);
-                        setShowPhoneSuggestions(matches.length > 0);
-                      }
-                    }}
-                    onBlur={() => {
-                      setTimeout(() => setShowPhoneSuggestions(false), 250);
-                      persistCurrentCustomer();
-                    }}
-                    style={{
-                      fontWeight: 700,
-                      fontSize: '0.92rem',
-                      color: 'var(--text-main)',
-                      width: '100%',
-                      boxSizing: 'border-box',
-                      ...(billToPhoneError ? { borderColor: '#dc2626' } : {})
-                    }}
-                    placeholder="📞"
-                  />
-                  {billToPhoneError && (
-                    <div style={{ color: '#dc2626', fontSize: '0.78rem', fontWeight: 700, marginTop: '0.25rem' }}>
-                      {billToPhoneError}
-                    </div>
-                  )}
-                  {/* Phone Suggestions */}
-                  {showPhoneSuggestions && phoneSuggestions.length > 0 && (
-                    <div
-                      style={{
-                        position: 'absolute',
-                        top: '100%',
-                        left: 0,
-                        right: 0,
-                        zIndex: 9999,
-                        backgroundColor: '#ffffff',
-                        border: '1.5px solid #94a3b8',
-                        borderRadius: '6px',
-                        boxShadow: '0 12px 28px rgba(0, 0, 0, 0.22), 0 2px 6px rgba(0, 0, 0, 0.12)',
-                        maxHeight: '220px',
-                        overflowY: 'auto',
-                        marginTop: '4px'
-                      }}
-                    >
-                      <div style={{ padding: '0.35rem 0.65rem', fontSize: '0.72rem', fontWeight: 800, color: '#475569', backgroundColor: '#f8fafc', borderBottom: '1px solid #e2e8f0' }}>
-                        Saved Contacts (Click to auto-fill)
-                      </div>
-                      {phoneSuggestions.map((c, i) => (
-                        <div
-                          key={i}
-                          onMouseDown={() => handleSelectCustomer(c)}
-                          onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = '#f1f5f9')}
-                          onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = '#ffffff')}
-                          style={{
-                            padding: '0.5rem 0.65rem',
-                            cursor: 'pointer',
-                            backgroundColor: '#ffffff',
-                            borderBottom: i < phoneSuggestions.length - 1 ? '1px solid #e2e8f0' : 'none',
-                            transition: 'background 0.15s ease'
-                          }}
-                        >
-                          <div style={{ fontWeight: 800, fontSize: '0.85rem', color: '#0f172a' }}>
-                            {c.name}
-                          </div>
-                          <div style={{ fontSize: '0.74rem', color: '#64748b', display: 'flex', gap: '0.65rem', marginTop: '0.1rem', flexWrap: 'wrap', fontWeight: 600 }}>
-                            {c.phone && <span>📞 {c.phone}</span>}
-                            {c.gstin && <span style={{ fontWeight: 700, color: 'var(--primary-700)' }}>GST: {c.gstin}</span>}
-                          </div>
+                      >
+                        <div style={{ fontWeight: 800, fontSize: '0.85rem', color: '#0f172a' }}>
+                          {c.name}
                         </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
+                        <div style={{ fontSize: '0.74rem', color: '#64748b', display: 'flex', gap: '0.65rem', marginTop: '0.1rem', flexWrap: 'wrap', fontWeight: 600 }}>
+                          {c.phone && <span>📞 {c.phone}</span>}
+                          {c.gstin && <span style={{ fontWeight: 700, color: 'var(--primary-700)' }}>GST: {c.gstin}</span>}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
 
-                {/* 2. GST Number (Optional, Below Phone) */}
-                <div>
-                  <label style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.85rem', fontWeight: 800, color: 'var(--text-main)', marginBottom: '0.25rem' }}>
-                    <FileText size={14} color="var(--primary-600)" /> GST Number (Optional):
+              {/* 2. GST Number (Auto-switches B2C -> B2B & Fetches via GSTIN API) */}
+              <div className="calc-gst-search-box" style={{ margin: 0 }}>
+                <div className="calc-gst-search-header">
+                  <label className="calc-gst-search-label" style={{ fontWeight: 800, fontSize: '0.85rem' }}>
+                    <ShieldCheck size={15} color="var(--primary-600)" />{' '}
+                    {customerType === 'b2b' ? '15-Digit GST Number:' : 'GST Number (Optional — Auto B2B):'}
                   </label>
+                  <span className="calc-gst-live-badge" style={{ fontWeight: 800 }}>
+                    Live GSTIN API Powered
+                  </span>
+                </div>
+                <div className="calc-gst-search-row">
                   <input
                     type="text"
                     value={customerGstin}
-                    onChange={(e) => setCustomerGstin(e.target.value.toUpperCase())}
+                    onChange={(e) => handleCustomerGstinChange(e.target.value)}
                     onBlur={persistCurrentCustomer}
                     maxLength={15}
-                    placeholder="📄"
-                    style={{ fontWeight: 700, fontSize: '0.9rem', color: 'var(--text-main)', width: '100%', boxSizing: 'border-box' }}
-                  />
-                </div>
-
-                {/* 3. Customer Name (Below GST Number) */}
-                <div style={{ position: 'relative' }}>
-                  <label style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.85rem', fontWeight: 800, color: 'var(--text-main)', marginBottom: '0.25rem' }}>
-                    <User size={14} color="var(--primary-600)" /> Customer Name:
-                  </label>
-                  <input
-                    type="text"
-                    value={customerName}
-                    onChange={(e) => handleCustomerNameInputChange(e.target.value)}
-                    onFocus={() => {
-                      if (customerName.trim().length >= 1) {
-                        const all = getAllKnownCustomers();
-                        const q = customerName.trim().toLowerCase();
-                        const matches = all.filter(c => c.name.toLowerCase().includes(q));
-                        setCustomerSuggestions(matches);
-                        setShowCustomerSuggestions(matches.length > 0);
+                    className="calc-gst-input"
+                    placeholder="📄 Enter 15-digit GSTIN"
+                    style={{ fontWeight: 700, fontSize: '0.92rem', color: 'var(--text-main)' }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        void handleSearchGst();
                       }
                     }}
-                    onBlur={() => {
-                      setTimeout(() => setShowCustomerSuggestions(false), 250);
-                      persistCurrentCustomer();
-                    }}
-                    autoComplete="off"
-                    placeholder="👤"
-                    style={{ fontWeight: 700, fontSize: '0.92rem', color: 'var(--text-main)', width: '100%', boxSizing: 'border-box' }}
                   />
-
-                  {/* Autocomplete Suggestions */}
-                  {showCustomerSuggestions && customerSuggestions.length > 0 && (
-                    <div
-                      style={{
-                        position: 'absolute',
-                        top: '100%',
-                        left: 0,
-                        right: 0,
-                        zIndex: 9999,
-                        backgroundColor: '#ffffff',
-                        border: '1.5px solid #94a3b8',
-                        borderRadius: '6px',
-                        boxShadow: '0 12px 28px rgba(0, 0, 0, 0.22), 0 2px 6px rgba(0, 0, 0, 0.12)',
-                        maxHeight: '220px',
-                        overflowY: 'auto',
-                        marginTop: '4px'
-                      }}
-                    >
-                      <div style={{ padding: '0.35rem 0.65rem', fontSize: '0.72rem', fontWeight: 800, color: '#475569', backgroundColor: '#f8fafc', borderBottom: '1px solid #e2e8f0' }}>
-                        Saved Customers (Click to auto-fill)
-                      </div>
-                      {customerSuggestions.map((c, i) => (
-                        <div
-                          key={i}
-                          onMouseDown={() => handleSelectCustomer(c)}
-                          onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = '#f1f5f9')}
-                          onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = '#ffffff')}
-                          style={{
-                            padding: '0.5rem 0.65rem',
-                            cursor: 'pointer',
-                            backgroundColor: '#ffffff',
-                            borderBottom: i < customerSuggestions.length - 1 ? '1px solid #e2e8f0' : 'none',
-                            transition: 'background 0.15s ease'
-                          }}
-                        >
-                          <div style={{ fontWeight: 800, fontSize: '0.85rem', color: '#0f172a' }}>
-                            {c.name}
-                          </div>
-                          <div style={{ fontSize: '0.74rem', color: '#64748b', display: 'flex', gap: '0.65rem', marginTop: '0.1rem', flexWrap: 'wrap', fontWeight: 600 }}>
-                            {c.phone && <span>📞 {c.phone}</span>}
-                            {c.gstin && <span style={{ fontWeight: 700, color: 'var(--primary-700)' }}>GST: {c.gstin}</span>}
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  )}
+                  <button
+                    type="button"
+                    className="btn btn-primary calc-gst-btn"
+                    onClick={() => void handleSearchGst()}
+                    disabled={isGstSearching || !customerGstin.trim()}
+                    style={{ fontWeight: 800 }}
+                  >
+                    <Search size={15} />
+                    <span>{isGstSearching ? 'Fetching...' : 'Fetch Details'}</span>
+                  </button>
                 </div>
 
-                {/* 4. Address / Delivery Site (Below Name) */}
+                {gstSearchNotice && (
+                  <div style={{ marginTop: '0.4rem', fontSize: '0.78rem', fontWeight: 800, color: gstSearchNotice.startsWith('✓') ? '#15803d' : '#b45309' }}>
+                    {gstSearchNotice}
+                  </div>
+                )}
+              </div>
+
+              {/* 3. Company / Customer Name */}
+              <div style={{ position: 'relative' }}>
+                <label style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.85rem', fontWeight: 800, color: 'var(--text-main)', marginBottom: '0.25rem' }}>
+                  <User size={14} color="var(--primary-600)" /> {customerType === 'b2b' ? 'Company / Firm Name:' : 'Customer Name:'}
+                </label>
+                <input
+                  type="text"
+                  value={customerName}
+                  onChange={(e) => handleCustomerNameInputChange(e.target.value)}
+                  onFocus={() => {
+                    if (customerName.trim().length >= 1) {
+                      const all = getAllKnownCustomers();
+                      const q = customerName.trim().toLowerCase();
+                      const matches = all.filter(c => c.name.toLowerCase().includes(q));
+                      setCustomerSuggestions(matches);
+                      setShowCustomerSuggestions(matches.length > 0);
+                    }
+                  }}
+                  onBlur={() => {
+                    setTimeout(() => setShowCustomerSuggestions(false), 250);
+                    persistCurrentCustomer();
+                  }}
+                  autoComplete="off"
+                  placeholder="👤"
+                  style={{ fontWeight: 700, fontSize: '0.92rem', color: 'var(--text-main)', width: '100%', boxSizing: 'border-box' }}
+                />
+
+                {/* Autocomplete Suggestions */}
+                {showCustomerSuggestions && customerSuggestions.length > 0 && (
+                  <div
+                    style={{
+                      position: 'absolute',
+                      top: '100%',
+                      left: 0,
+                      right: 0,
+                      zIndex: 9999,
+                      backgroundColor: '#ffffff',
+                      border: '1.5px solid #94a3b8',
+                      borderRadius: '6px',
+                      boxShadow: '0 12px 28px rgba(0, 0, 0, 0.22), 0 2px 6px rgba(0, 0, 0, 0.12)',
+                      maxHeight: '220px',
+                      overflowY: 'auto',
+                      marginTop: '4px'
+                    }}
+                  >
+                    <div style={{ padding: '0.35rem 0.65rem', fontSize: '0.72rem', fontWeight: 800, color: '#475569', backgroundColor: '#f8fafc', borderBottom: '1px solid #e2e8f0' }}>
+                      {customerType === 'b2b' ? 'Saved Companies (Click to auto-fill)' : 'Saved Customers (Click to auto-fill)'}
+                    </div>
+                    {customerSuggestions.map((c, i) => (
+                      <div
+                        key={i}
+                        onMouseDown={() => handleSelectCustomer(c)}
+                        onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = '#f1f5f9')}
+                        onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = '#ffffff')}
+                        style={{
+                          padding: '0.5rem 0.65rem',
+                          cursor: 'pointer',
+                          backgroundColor: '#ffffff',
+                          borderBottom: i < customerSuggestions.length - 1 ? '1px solid #e2e8f0' : 'none',
+                          transition: 'background 0.15s ease'
+                        }}
+                      >
+                        <div style={{ fontWeight: 800, fontSize: '0.85rem', color: '#0f172a' }}>
+                          {c.name}
+                        </div>
+                        <div style={{ fontSize: '0.74rem', color: '#64748b', display: 'flex', gap: '0.65rem', marginTop: '0.1rem', flexWrap: 'wrap', fontWeight: 600 }}>
+                          {c.phone && <span>📞 {c.phone}</span>}
+                          {c.gstin && <span style={{ fontWeight: 700, color: 'var(--primary-700)' }}>GST: {c.gstin}</span>}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* 4. Address / Delivery Site */}
+              <div>
+                <label style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.85rem', fontWeight: 800, color: 'var(--text-main)', marginBottom: '0.25rem' }}>
+                  <MapPin size={14} color="var(--primary-600)" /> Address / Delivery Site:
+                </label>
+                <textarea
+                  rows={1}
+                  className="calc-address-textarea"
+                  value={customerAddress}
+                  onChange={(e) => setCustomerAddress(e.target.value)}
+                  onBlur={persistCurrentCustomer}
+                  placeholder="📍"
+                  style={{ fontWeight: 700, fontSize: '0.9rem', color: 'var(--text-main)', width: '100%', boxSizing: 'border-box' }}
+                />
+              </div>
+
+              {/* 5. Remaining Things: State & Code, Ref & Date */}
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '0.65rem' }}>
+                {/* State & Code */}
                 <div>
                   <label style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.85rem', fontWeight: 800, color: 'var(--text-main)', marginBottom: '0.25rem' }}>
-                    <MapPin size={14} color="var(--primary-600)" /> Address / Delivery Site:
+                    <Truck size={14} color="var(--primary-600)" /> State / Code:
                   </label>
-                  <textarea
-                    rows={1}
-                    className="calc-address-textarea"
-                    value={customerAddress}
-                    onChange={(e) => setCustomerAddress(e.target.value)}
-                    onBlur={persistCurrentCustomer}
-                    placeholder="📍"
-                    style={{ fontWeight: 700, fontSize: '0.9rem', color: 'var(--text-main)', width: '100%', boxSizing: 'border-box' }}
-                  />
+                  <div style={{ display: 'flex', gap: '0.4rem' }}>
+                    <input
+                      type="text"
+                      value={destination}
+                      placeholder="🚚"
+                      onChange={(e) => {
+                        setDestination(e.target.value);
+                        setCustomerState(e.target.value);
+                      }}
+                      onBlur={persistCurrentCustomer}
+                      style={{ flex: 2, fontWeight: 700, fontSize: '0.9rem', color: 'var(--text-main)' }}
+                    />
+                    <input
+                      type="text"
+                      value={customerStateCode}
+                      onChange={(e) => setCustomerStateCode(e.target.value)}
+                      onBlur={persistCurrentCustomer}
+                      placeholder="🔢"
+                      style={{ width: '55px', textAlign: 'center', fontWeight: 700, fontSize: '0.9rem', color: 'var(--text-main)' }}
+                    />
+                  </div>
                 </div>
 
-                {/* 5. Remaining Things: State & Code, Ref & Date */}
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '0.65rem' }}>
-                  {/* State & Code */}
+                {/* Ref & Date */}
+                <div className="calc-ref-date-row" style={{ margin: 0 }}>
                   <div>
                     <label style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.85rem', fontWeight: 800, color: 'var(--text-main)', marginBottom: '0.25rem' }}>
-                      <Truck size={14} color="var(--primary-600)" /> State / Code:
+                      <Hash size={14} color="var(--primary-600)" /> Ref Number:
                     </label>
-                    <div style={{ display: 'flex', gap: '0.4rem' }}>
-                      <input
-                        type="text"
-                        value={destination}
-                        placeholder="🚚"
-                        onChange={(e) => {
-                          setDestination(e.target.value);
-                          setCustomerState(e.target.value);
-                        }}
-                        onBlur={persistCurrentCustomer}
-                        style={{ flex: 2, fontWeight: 700, fontSize: '0.9rem', color: 'var(--text-main)' }}
-                      />
-                      <input
-                        type="text"
-                        value={customerStateCode}
-                        onChange={(e) => setCustomerStateCode(e.target.value)}
-                        onBlur={persistCurrentCustomer}
-                        placeholder="🔢"
-                        style={{ width: '55px', textAlign: 'center', fontWeight: 700, fontSize: '0.9rem', color: 'var(--text-main)' }}
-                      />
-                    </div>
+                    <input
+                      type="text"
+                      value={referenceNumber}
+                      onChange={(e) => setReferenceNumber(e.target.value)}
+                      placeholder="#"
+                      style={{ fontWeight: 700, fontSize: '0.9rem', color: 'var(--text-main)' }}
+                    />
                   </div>
 
-                  {/* Ref Number & Date */}
-                  <div className="calc-ref-date-row" style={{ margin: 0 }}>
-                    <div>
-                      <label style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.85rem', fontWeight: 800, color: 'var(--text-main)', marginBottom: '0.25rem' }}>
-                        <Hash size={14} color="var(--primary-600)" /> Ref Number:
-                      </label>
-                      <input
-                        type="text"
-                        value={referenceNumber}
-                        onChange={(e) => setReferenceNumber(e.target.value)}
-                        placeholder="#"
-                        style={{ fontWeight: 700, fontSize: '0.9rem', color: 'var(--text-main)' }}
-                      />
-                    </div>
-
-                    <div>
-                      <label style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.85rem', fontWeight: 800, color: 'var(--text-main)', marginBottom: '0.25rem' }}>
-                        <Calendar size={14} color="var(--primary-600)" /> Date:
-                      </label>
-                      <input
-                        type="date"
-                        value={measurementDate}
-                        onChange={(e) => setMeasurementDate(e.target.value)}
-                        style={{ fontWeight: 700, fontSize: '0.9rem', color: 'var(--text-main)' }}
-                      />
-                    </div>
+                  <div>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.85rem', fontWeight: 800, color: 'var(--text-main)', marginBottom: '0.25rem' }}>
+                      <Calendar size={14} color="var(--primary-600)" /> Date:
+                    </label>
+                    <input
+                      type="date"
+                      value={measurementDate}
+                      onChange={(e) => setMeasurementDate(e.target.value)}
+                      style={{ fontWeight: 700, fontSize: '0.9rem', color: 'var(--text-main)' }}
+                    />
                   </div>
                 </div>
               </div>
-            )}
+            </div>
           </div>
         )}
 
@@ -2761,10 +2485,10 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
                       value={consigneeGstin}
                       onChange={(e) => {
                         setIsShipToTouched(true);
-                        const val = e.target.value.toUpperCase();
+                        const val = sanitizeGstinInput(e.target.value);
                         setConsigneeGstin(val);
-                        if (val.length === 15 && val !== consigneeGstin) {
-                          handleSearchConsigneeGst(val);
+                        if (val.length === 15 && val !== sanitizeGstinInput(consigneeGstin)) {
+                          void handleSearchConsigneeGst(val);
                         }
                       }}
                       maxLength={15}
@@ -4627,16 +4351,33 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
 
                   <div>
                     <label style={{ fontSize: '0.68rem', fontWeight: 700, color: '#475569', display: 'block', marginBottom: '0.12rem' }}>
-                      GSTIN Number (Optional):
+                      GSTIN Number (Auto B2B &amp; Fetch):
                     </label>
-                    <input
-                      type="text"
-                      className="calc-input font-mono"
-                      value={customerGstin}
-                      onChange={(e) => setCustomerGstin(e.target.value.toUpperCase())}
-                      placeholder="📄"
-                      style={{ width: '100%', fontSize: '0.78rem', height: '29px', minHeight: '29px', padding: '0.22rem 0.5rem' }}
-                    />
+                    <div style={{ display: 'flex', gap: '0.35rem', alignItems: 'center' }}>
+                      <input
+                        type="text"
+                        className="calc-input font-mono"
+                        value={customerGstin}
+                        maxLength={15}
+                        onChange={(e) => handleCustomerGstinChange(e.target.value)}
+                        placeholder="📄"
+                        style={{ flex: 1, fontSize: '0.78rem', height: '29px', minHeight: '29px', padding: '0.22rem 0.5rem' }}
+                      />
+                      <button
+                        type="button"
+                        className="btn btn-primary"
+                        onClick={() => void handleSearchGst()}
+                        disabled={isGstSearching || !customerGstin.trim()}
+                        style={{ height: '29px', padding: '0 0.55rem', fontSize: '0.72rem', fontWeight: 800, whiteSpace: 'nowrap' }}
+                      >
+                        {isGstSearching ? '...' : 'Fetch'}
+                      </button>
+                    </div>
+                    {gstSearchNotice && (
+                      <div style={{ marginTop: '0.2rem', fontSize: '0.68rem', fontWeight: 700, color: gstSearchNotice.startsWith('✓') ? '#15803d' : '#b45309' }}>
+                        {gstSearchNotice}
+                      </div>
+                    )}
                   </div>
 
                   <div style={{ display: 'grid', gridTemplateColumns: '1fr 75px', gap: '0.42rem' }}>
