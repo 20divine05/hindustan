@@ -1,10 +1,11 @@
 import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { createPortal } from 'react-dom';
-import { Plus, Trash2, AlertCircle, CornerDownLeft, Sliders } from 'lucide-react';
+import { Plus, Trash2, AlertCircle, CornerDownLeft, Sliders, X } from 'lucide-react';
 import type { RoundLogItem, RoundLogOutputUnit, RoundLogInputUnitType } from '../types';
 import {
   calculateRoundLogTotals,
   formatRoundLogNo,
+  indexToAlphaSuffix,
   getRoundLogUnitConfig,
   computeRoundLogDimensions,
   reindexRoundLogsPerSpecies,
@@ -99,8 +100,18 @@ export const RoundLogTable: React.FC<RoundLogTableProps> = ({
   const girthInputRef = useRef<HTMLInputElement>(null);
   const girthInPartInputRef = useRef<HTMLInputElement>(null);
   const lengthInputRef = useRef<HTMLInputElement>(null);
-  const rowLengthInputRefs = useRef<Record<string, HTMLInputElement | null>>({});
+  const subLengthRefs = useRef<Record<string, HTMLInputElement | null>>({});
+  const subGirthRefs = useRef<Record<string, HTMLInputElement | null>>({});
+  const subGirthInRefs = useRef<Record<string, HTMLInputElement | null>>({});
   const listBottomRef = useRef<HTMLDivElement>(null);
+
+  interface SubLogDraftRow {
+    id: string;
+    length: string;
+    girth: string;
+    girthInPart: string;
+  }
+  const [subLogDrafts, setSubLogDrafts] = useState<SubLogDraftRow[]>([]);
 
   // Mobile virtual keyboard & responsive viewport tracking (no scroll/resize re-renders)
   const isMobileViewport = useIsMobile(768);
@@ -148,6 +159,26 @@ export const RoundLogTable: React.FC<RoundLogTableProps> = ({
     (it) => !it.isSubLog && (it.woodType || 'Silver Wood').trim().toUpperCase() === activeWoodSpecies.trim().toUpperCase()
   );
   const nextLogNumberForActiveWood = mainLogsForActiveWood.length + 1;
+
+  const activeWoodUpper = activeWoodSpecies.trim().toUpperCase();
+  const speciesLogsForActiveWood = items.filter(
+    (it) => (it.woodType || 'Silver Wood').trim().toUpperCase() === activeWoodUpper
+  );
+  let existingTrailingSubCount = 0;
+  for (let i = speciesLogsForActiveWood.length - 1; i >= 0; i--) {
+    if (speciesLogsForActiveWood[i].isSubLog) existingTrailingSubCount++;
+    else break;
+  }
+  const hasMainTyped =
+    quickLength.trim() !== '' ||
+    quickGirth.trim() !== '' ||
+    (isFtIn && quickGirthInPart.trim() !== '');
+  const subBaseLogNo = hasMainTyped
+    ? nextLogNumberForActiveWood
+    : Math.max(1, nextLogNumberForActiveWood - 1);
+  const existingSubOffset = hasMainTyped ? 0 : existingTrailingSubCount;
+  const getSubDraftLabel = (idx: number) =>
+    `Log ${subBaseLogNo}(${indexToAlphaSuffix(existingSubOffset + idx + 1)})`;
 
   // In-place row field updates (Girth, Length, Wood Type)
   const handleUpdateItem = (
@@ -222,6 +253,10 @@ export const RoundLogTable: React.FC<RoundLogTableProps> = ({
 
   const advanceFrom = (source: 'length' | 'girth' | 'girthInPart') => {
     if (source === 'girthInPart' || (source === 'girth' && !isFtIn)) {
+      if (subLogDrafts.length > 0) {
+        subLengthRefs.current[subLogDrafts[0].id]?.focus();
+        return;
+      }
       // Last field reached: immediately add row on enter!
       handleQuickAdd();
       return;
@@ -253,6 +288,33 @@ export const RoundLogTable: React.FC<RoundLogTableProps> = ({
     }
   };
 
+  const handleSubKeyNav = (
+    e: React.KeyboardEvent,
+    draftIdx: number,
+    source: 'length' | 'girth' | 'girthInPart'
+  ) => {
+    if (e.key !== 'Enter' && e.keyCode !== 13 && e.which !== 13) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const draft = subLogDrafts[draftIdx];
+    if (!draft) return;
+
+    if (source === 'length') {
+      subGirthRefs.current[draft.id]?.focus();
+      return;
+    }
+    if (source === 'girth' && isFtIn) {
+      subGirthInRefs.current[draft.id]?.focus();
+      return;
+    }
+    const nextDraft = subLogDrafts[draftIdx + 1];
+    if (nextDraft) {
+      subLengthRefs.current[nextDraft.id]?.focus();
+      return;
+    }
+    handleQuickAdd();
+  };
+
   const handleFormSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (isNavigatingRef.current) return;
@@ -265,65 +327,75 @@ export const RoundLogTable: React.FC<RoundLogTableProps> = ({
     if (active === girthInputRef.current) {
       if (isFtIn) {
         advanceFrom('girth');
+      } else if (subLogDrafts.length > 0) {
+        subLengthRefs.current[subLogDrafts[0].id]?.focus();
       } else {
         handleQuickAdd();
       }
       return;
     }
     if (active === girthInPartInputRef.current) {
-      handleQuickAdd();
+      if (subLogDrafts.length > 0) {
+        subLengthRefs.current[subLogDrafts[0].id]?.focus();
+      } else {
+        handleQuickAdd();
+      }
+      return;
+    }
+    for (let i = 0; i < subLogDrafts.length; i++) {
+      const d = subLogDrafts[i];
+      if (active === subLengthRefs.current[d.id]) {
+        subGirthRefs.current[d.id]?.focus();
+        return;
+      }
+      if (active === subGirthRefs.current[d.id]) {
+        if (isFtIn) {
+          subGirthInRefs.current[d.id]?.focus();
+        } else if (subLogDrafts[i + 1]) {
+          subLengthRefs.current[subLogDrafts[i + 1].id]?.focus();
+        } else {
+          handleQuickAdd();
+        }
+        return;
+      }
+      if (active === subGirthInRefs.current[d.id]) {
+        if (subLogDrafts[i + 1]) {
+          subLengthRefs.current[subLogDrafts[i + 1].id]?.focus();
+        } else {
+          handleQuickAdd();
+        }
+        return;
+      }
     }
   };
 
-  // Add row via Quick-Add Bar (Always 1 log, NEVER merge duplicate measurements)
-  const handleQuickAdd = (e?: React.FormEvent) => {
-    if (e) e.preventDefault();
-    setQuickError(null);
-
-    const l = parseFloat(quickLength);
-    const gFt = parseFloat(quickGirth);
-    const gInPart = isFtIn ? (parseFloat(quickGirthInPart) || 0) : 0;
-    const p = 1; // Every round log entry represents 1 log
-
-    if (isNaN(l) || l <= 0) {
-      setQuickError(`Length must be greater than 0 ${lengthUnit}`);
-      lengthInputRef.current?.focus();
-      return;
-    }
-    if (isNaN(gFt) || (gFt <= 0 && gInPart <= 0)) {
-      setQuickError(`Girth must be greater than 0 ${girthUnit}`);
-      girthInputRef.current?.focus();
-      return;
-    }
-
+  const buildRoundLogRow = (
+    lengthVal: number,
+    girthVal: number,
+    girthInVal: number,
+    woodType: string,
+    isSub: boolean
+  ): RoundLogItem => {
     const comp = computeRoundLogDimensions({
-      girth: gFt,
-      girthInPart: gInPart,
-      length: l,
-      pieces: p,
+      girth: girthVal,
+      girthInPart: girthInVal,
+      length: lengthVal,
+      pieces: 1,
       inputUnit: activeInputUnit,
       outputUnit
     });
-
-    const finalWood = selectedWoodOption.startsWith('Other')
-      ? (customWoodType.trim() || 'Custom Wood')
-      : selectedWoodOption;
-
-    const existingMainCountForSpecies = items.filter(
-      (it) => !it.isSubLog && (it.woodType || 'Silver Wood').trim().toUpperCase() === finalWood.trim().toUpperCase()
-    ).length;
-
-    const newItem: RoundLogItem = {
+    return {
       id: generateId(),
-      serialNumber: existingMainCountForSpecies + 1,
-      woodType: finalWood,
-      girth: gFt,
-      girthFt: isFtIn ? gFt : undefined,
-      girthInPart: isFtIn ? gInPart : undefined,
+      serialNumber: 1,
+      isSubLog: isSub,
+      woodType,
+      girth: girthVal,
+      girthFt: isFtIn ? girthVal : undefined,
+      girthInPart: isFtIn ? girthInVal : undefined,
       girthInches: comp.girthInches,
       girthFtInStr: comp.girthFtInStr,
-      length: l,
-      pieces: 1, // Treat every added log as exactly 1 log
+      length: lengthVal,
+      pieces: 1,
       volume: comp.volume,
       cft: comp.cft,
       cbm: comp.cbm,
@@ -334,120 +406,99 @@ export const RoundLogTable: React.FC<RoundLogTableProps> = ({
       rate: 0,
       amount: 0
     };
+  };
 
-    // NEVER MERGE DUPLICATES: Always append every submission as a separate, independent log row
-    // and maintain independent continuous log numbering per species
-    const updated = [...items, newItem];
+  // Add row(s) via Quick-Add Bar (main log + any sub-log rows entered inside the calcy)
+  const handleQuickAdd = (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    setQuickError(null);
+
+    const finalWood = selectedWoodOption.startsWith('Other')
+      ? (customWoodType.trim() || 'Custom Wood')
+      : selectedWoodOption;
+
+    const toAppend: RoundLogItem[] = [];
+
+    if (hasMainTyped || subLogDrafts.length === 0) {
+      const l = parseFloat(quickLength);
+      const gFt = parseFloat(quickGirth);
+      const gInPart = isFtIn ? (parseFloat(quickGirthInPart) || 0) : 0;
+
+      if (isNaN(l) || l <= 0) {
+        setQuickError(`Length must be greater than 0 ${lengthUnit}`);
+        lengthInputRef.current?.focus();
+        return;
+      }
+      if (isNaN(gFt) || (gFt <= 0 && gInPart <= 0)) {
+        setQuickError(`Girth must be greater than 0 ${girthUnit}`);
+        girthInputRef.current?.focus();
+        return;
+      }
+      toAppend.push(buildRoundLogRow(l, gFt, gInPart, finalWood, false));
+    }
+
+    for (let i = 0; i < subLogDrafts.length; i++) {
+      const d = subLogDrafts[i];
+      const hasAnySub =
+        d.length.trim() !== '' ||
+        d.girth.trim() !== '' ||
+        (isFtIn && d.girthInPart.trim() !== '');
+      if (!hasAnySub) continue;
+
+      const dl = parseFloat(d.length);
+      const dg = parseFloat(d.girth);
+      const dgIn = isFtIn ? (parseFloat(d.girthInPart) || 0) : 0;
+      const label = getSubDraftLabel(i);
+
+      if (isNaN(dl) || dl <= 0) {
+        setQuickError(`Length must be greater than 0 ${lengthUnit} (${label})`);
+        subLengthRefs.current[d.id]?.focus();
+        return;
+      }
+      if (isNaN(dg) || (dg <= 0 && dgIn <= 0)) {
+        setQuickError(`Girth must be greater than 0 ${girthUnit} (${label})`);
+        subGirthRefs.current[d.id]?.focus();
+        return;
+      }
+      toAppend.push(buildRoundLogRow(dl, dg, dgIn, finalWood, true));
+    }
+
+    if (toAppend.length === 0 && subLogDrafts.length > 0) {
+      const firstDraft = subLogDrafts[0];
+      setQuickError(`Enter Length & Girth for ${getSubDraftLabel(0)}`);
+      subLengthRefs.current[firstDraft.id]?.focus();
+      return;
+    }
+
+    const updated = [...items, ...toAppend];
     const reindexed = reindexRoundLogsPerSpecies(updated);
     onChange(reindexed);
 
-    // Reset inputs
+    // Reset quick entry + sub-log draft rows
     setQuickLength('');
     setQuickGirth('');
     setQuickGirthInPart('');
+    setSubLogDrafts([]);
 
-    // Scroll to view
     setTimeout(() => {
       listBottomRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     }, 60);
 
-    // Keep focus on first input (Length)
     lengthInputRef.current?.focus();
     setTimeout(() => {
       lengthInputRef.current?.focus();
     }, 60);
   };
 
-  // Add a Sub Log row (Log N(a), N(b), ...) directly on the Round Log table where the user enters details
+  // Show a new editable Sub Log row directly inside the Quick Entry (calcy) card (Log N(a), N(b)...)
   const handleAddSubLog = () => {
     setQuickError(null);
-    const finalWood = selectedWoodOption.startsWith('Other')
-      ? (customWoodType.trim() || 'Custom Wood')
-      : selectedWoodOption;
-
-    const parsedL = parseFloat(quickLength);
-    const parsedG = parseFloat(quickGirth);
-    const parsedGIn = isFtIn ? (parseFloat(quickGirthInPart) || 0) : 0;
-    const hasQuickValues = !isNaN(parsedL) && parsedL > 0 && !isNaN(parsedG) && (parsedG > 0 || parsedGIn > 0);
-
     const newId = generateId();
-    let newSubItem: RoundLogItem;
-
-    if (hasQuickValues) {
-      const comp = computeRoundLogDimensions({
-        girth: parsedG,
-        girthInPart: parsedGIn,
-        length: parsedL,
-        pieces: 1,
-        inputUnit: activeInputUnit,
-        outputUnit
-      });
-      newSubItem = {
-        id: newId,
-        serialNumber: 1,
-        isSubLog: true,
-        subLogSuffix: 'a',
-        logNumberLabel: '1(a)',
-        woodType: finalWood,
-        girth: parsedG,
-        girthFt: isFtIn ? parsedG : undefined,
-        girthInPart: isFtIn ? parsedGIn : undefined,
-        girthInches: comp.girthInches,
-        girthFtInStr: comp.girthFtInStr,
-        length: parsedL,
-        pieces: 1,
-        volume: comp.volume,
-        cft: comp.cft,
-        cbm: comp.cbm,
-        slabId: comp.slab.id,
-        slabLabel: comp.slab.label,
-        outputUnit,
-        inputUnit: activeInputUnit,
-        rate: 0,
-        amount: 0
-      };
-      setQuickLength('');
-      setQuickGirth('');
-      setQuickGirthInPart('');
-    } else {
-      newSubItem = {
-        id: newId,
-        serialNumber: 1,
-        isSubLog: true,
-        subLogSuffix: 'a',
-        logNumberLabel: '1(a)',
-        woodType: finalWood,
-        girth: '',
-        girthFt: isFtIn ? '' : undefined,
-        girthInPart: isFtIn ? '' : undefined,
-        girthInches: 0,
-        girthFtInStr: '',
-        length: '',
-        pieces: 0,
-        volume: 0,
-        cft: 0,
-        cbm: 0,
-        outputUnit,
-        inputUnit: activeInputUnit,
-        rate: 0,
-        amount: 0
-      };
-    }
-
-    const reindexed = reindexRoundLogsPerSpecies([...items, newSubItem]);
-    onChange(reindexed);
-
+    setSubLogDrafts((prev) => [...prev, { id: newId, length: '', girth: '', girthInPart: '' }]);
+    setIsCalcyFocused(true);
     setTimeout(() => {
-      if (hasQuickValues) {
-        listBottomRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-        lengthInputRef.current?.focus();
-      } else {
-        setIsCalcyFocused(false);
-        const targetInput = rowLengthInputRefs.current[newId];
-        targetInput?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-        targetInput?.focus();
-      }
-    }, 60);
+      subLengthRefs.current[newId]?.focus();
+    }, 40);
   };
 
   return (
@@ -686,9 +737,188 @@ export const RoundLogTable: React.FC<RoundLogTableProps> = ({
             )}
           </div>
 
+          {/* Quick-Add Sub Log Rows (Shown inside the calcy when + Sub is clicked) */}
+          {subLogDrafts.length > 0 && (
+            <div
+              style={{
+                marginTop: '0.4rem',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '0.32rem',
+                maxHeight: '165px',
+                overflowY: 'auto',
+                paddingRight: '2px'
+              }}
+            >
+              {subLogDrafts.map((draft, dIdx) => {
+                const dg = parseFloat(draft.girth) || 0;
+                const dgIn = isFtIn ? parseFloat(draft.girthInPart) || 0 : 0;
+                const dl = parseFloat(draft.length) || 0;
+                const subVol =
+                  dl > 0 && (dg > 0 || dgIn > 0)
+                    ? computeRoundLogDimensions({
+                        girth: dg,
+                        girthInPart: dgIn,
+                        length: dl,
+                        pieces: 1,
+                        inputUnit: activeInputUnit,
+                        outputUnit
+                      }).volume
+                    : 0;
+                return (
+                  <div
+                    key={draft.id}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '0.32rem',
+                      backgroundColor: '#fffbeb',
+                      border: '1px solid #fcd34d',
+                      borderRadius: '8px',
+                      padding: '0.26rem 0.38rem'
+                    }}
+                  >
+                    <span
+                      style={{
+                        fontSize: '0.7rem',
+                        fontWeight: 900,
+                        color: '#92400e',
+                        fontFamily: 'var(--font-mono)',
+                        minWidth: '54px',
+                        whiteSpace: 'nowrap'
+                      }}
+                    >
+                      {getSubDraftLabel(dIdx)}
+                    </span>
+                    <input
+                      ref={(el) => {
+                        subLengthRefs.current[draft.id] = el;
+                      }}
+                      type="number"
+                      inputMode="decimal"
+                      step="any"
+                      min="0"
+                      placeholder={`L (${lengthUnit})`}
+                      className="calc-input"
+                      value={draft.length}
+                      onChange={(e) =>
+                        setSubLogDrafts((prev) =>
+                          prev.map((row) => (row.id === draft.id ? { ...row, length: e.target.value } : row))
+                        )
+                      }
+                      onKeyDown={(e) => handleSubKeyNav(e, dIdx, 'length')}
+                      enterKeyHint="next"
+                      style={{
+                        flex: 1,
+                        minWidth: 0,
+                        height: '32px',
+                        padding: '0.2rem 0.3rem',
+                        fontSize: '0.84rem',
+                        fontWeight: 700,
+                        textAlign: 'center'
+                      }}
+                    />
+                    <input
+                      ref={(el) => {
+                        subGirthRefs.current[draft.id] = el;
+                      }}
+                      type="number"
+                      inputMode="decimal"
+                      step="any"
+                      min="0"
+                      placeholder={isFtIn ? 'G (ft)' : `G (${girthUnit})`}
+                      className="calc-input"
+                      value={draft.girth}
+                      onChange={(e) =>
+                        setSubLogDrafts((prev) =>
+                          prev.map((row) => (row.id === draft.id ? { ...row, girth: e.target.value } : row))
+                        )
+                      }
+                      onKeyDown={(e) => handleSubKeyNav(e, dIdx, 'girth')}
+                      enterKeyHint={isFtIn || dIdx < subLogDrafts.length - 1 ? 'next' : 'go'}
+                      style={{
+                        flex: 1,
+                        minWidth: 0,
+                        height: '32px',
+                        padding: '0.2rem 0.3rem',
+                        fontSize: '0.84rem',
+                        fontWeight: 700,
+                        textAlign: 'center'
+                      }}
+                    />
+                    {isFtIn && (
+                      <input
+                        ref={(el) => {
+                          subGirthInRefs.current[draft.id] = el;
+                        }}
+                        type="number"
+                        inputMode="decimal"
+                        step="any"
+                        min="0"
+                        max="11.99"
+                        placeholder="in"
+                        className="calc-input"
+                        value={draft.girthInPart}
+                        onChange={(e) =>
+                          setSubLogDrafts((prev) =>
+                            prev.map((row) => (row.id === draft.id ? { ...row, girthInPart: e.target.value } : row))
+                          )
+                        }
+                        onKeyDown={(e) => handleSubKeyNav(e, dIdx, 'girthInPart')}
+                        enterKeyHint={dIdx < subLogDrafts.length - 1 ? 'next' : 'go'}
+                        style={{
+                          width: '46px',
+                          minWidth: '46px',
+                          height: '32px',
+                          padding: '0.2rem 0.25rem',
+                          fontSize: '0.84rem',
+                          fontWeight: 700,
+                          textAlign: 'center'
+                        }}
+                      />
+                    )}
+                    {subVol > 0 && (
+                      <span
+                        style={{
+                          fontSize: '0.68rem',
+                          fontWeight: 800,
+                          color: '#92400e',
+                          fontFamily: 'var(--font-mono)',
+                          whiteSpace: 'nowrap'
+                        }}
+                      >
+                        {formatValue(subVol, 2)}
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      tabIndex={-1}
+                      aria-label="Remove sub log row"
+                      onClick={() =>
+                        setSubLogDrafts((prev) => prev.filter((row) => row.id !== draft.id))
+                      }
+                      style={{
+                        border: 'none',
+                        background: 'transparent',
+                        color: '#b45309',
+                        cursor: 'pointer',
+                        padding: '2px',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        flexShrink: 0
+                      }}
+                    >
+                      <X size={14} />
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
           {/* Quick-Add Controls (Wood Selector & Add Button) */}
-          <div className="quick-add-controls" style={{ display: 'flex', gap: '0.4rem', marginTop: '0.35rem' }}>
-            <div className="quick-wood-selector-wrapper" style={{ flex: 1.4 }}>
+          <div className="quick-add-controls" style={{ display: 'flex', gap: '0.35rem', marginTop: '0.35rem' }}>
+            <div className="quick-wood-selector-wrapper" style={{ flex: 1.35, minWidth: 0 }}>
               <select
                 id="round-wood-species"
                 value={selectedWoodOption}
@@ -719,19 +949,19 @@ export const RoundLogTable: React.FC<RoundLogTableProps> = ({
               type="button"
               tabIndex={-1}
               onClick={handleAddSubLog}
-              title={`Add Sub Log row (Log ${Math.max(1, nextLogNumberForActiveWood - 1)}(a), (b)...)`}
+              title={`Add Sub Log row (${getSubDraftLabel(subLogDrafts.length)}) inside Quick Entry`}
               style={{
-                padding: '0.45rem 0.68rem',
+                padding: '0.45rem 0.55rem',
                 borderRadius: '8px',
                 border: '1.5px solid #f59e0b',
                 backgroundColor: '#fef3c7',
                 color: '#92400e',
                 fontWeight: 800,
-                fontSize: '0.82rem',
+                fontSize: '0.8rem',
                 cursor: 'pointer',
                 display: 'inline-flex',
                 alignItems: 'center',
-                gap: '0.25rem',
+                gap: '0.2rem',
                 whiteSpace: 'nowrap',
                 flexShrink: 0
               }}
@@ -744,7 +974,7 @@ export const RoundLogTable: React.FC<RoundLogTableProps> = ({
               type="button"
               className="btn btn-primary quick-add-submit-btn"
               onClick={() => handleQuickAdd()}
-              style={{ flex: 1 }}
+              style={{ flex: 0.95, padding: '0.45rem 0.6rem', whiteSpace: 'nowrap' }}
             >
               <Plus size={16} />
               <span>Add Row</span>
@@ -860,9 +1090,6 @@ export const RoundLogTable: React.FC<RoundLogTableProps> = ({
 
                       <td style={{ textAlign: 'center', padding: '0.2rem 0.05rem' }}>
                         <input
-                          ref={(el) => {
-                            rowLengthInputRefs.current[item.id] = el;
-                          }}
                           type="number"
                           step="any"
                           min="0"
@@ -1072,9 +1299,6 @@ export const RoundLogTable: React.FC<RoundLogTableProps> = ({
                   {/* Measurements: Length input × Girth inputs (ft & in or single unit) */}
                   <div style={{ display: 'flex', alignItems: 'center', gap: '0.12rem', flex: 1, justifyContent: 'center' }}>
                     <input
-                      ref={(el) => {
-                        if (isMobileViewport) rowLengthInputRefs.current[item.id] = el;
-                      }}
                       type="number"
                       step="any"
                       min="0"
