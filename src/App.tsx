@@ -75,6 +75,7 @@ const MainApp: React.FC<{
 }> = ({ onNavigateToAdmin, activeStaffName, onPinLogout }) => {
   const [currentView, setCurrentView] = useState<AppNavView>(() => loadActiveView() || 'calculator');
   const [activeSheet, setActiveSheet] = useState<MeasurementSheet | null>(null);
+  const [defaultLogType, setDefaultLogType] = useState<'cut' | 'round'>('cut');
 
   useEffect(() => {
     saveActiveView(currentView);
@@ -112,6 +113,7 @@ const MainApp: React.FC<{
       isSheetPersisted: true,
       scrollY: 0
     });
+    setDefaultLogType(sheet.logType || 'cut');
     setActiveSheet(sheet);
     setCurrentView('calculator');
     if (typeof window !== 'undefined') {
@@ -119,9 +121,10 @@ const MainApp: React.FC<{
     }
   };
 
-  const handleNewSheet = () => {
+  const handleNewSheet = (logTypeParam: 'cut' | 'round' = 'cut') => {
     dbService.clearDraft();
     clearAllCalculatorSession();
+    setDefaultLogType(logTypeParam);
     setActiveSheet(null);
     setCurrentView('calculator');
   };
@@ -156,10 +159,14 @@ const MainApp: React.FC<{
           {currentView === 'calculator' && (
             <CalculatorPage
               sheetToEdit={activeSheet}
+              defaultLogType={defaultLogType}
               onSaved={(savedSheet) => {
                 setActiveSheet(savedSheet);
               }}
-              onNewSheet={() => setActiveSheet(null)}
+              onNewSheet={() => {
+                setDefaultLogType('cut');
+                setActiveSheet(null);
+              }}
               businessSettings={settings}
               activeStaffName={activeStaffName}
             />
@@ -168,7 +175,7 @@ const MainApp: React.FC<{
           {currentView === 'history' && (
             <HistoryPage
               onOpenSheet={handleOpenSheet}
-              onNewSheet={handleNewSheet}
+              onNewSheet={(logType) => handleNewSheet(logType || 'cut')}
               onSheetUpdated={(updatedSheet) => {
                 setActiveSheet((prev) => (prev?.id === updatedSheet.id ? updatedSheet : prev));
               }}

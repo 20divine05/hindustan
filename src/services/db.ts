@@ -660,7 +660,7 @@ export const dbService = {
             consigneeDistrict: meta?.consigneeDistrict || '',
             consigneeState: meta?.consigneeState || '',
             consigneeStateCode: meta?.consigneeStateCode || '',
-            logType: meta?.logType || 'cut',
+            logType: meta?.logType || localCandidate?.logType || 'cut',
             roundLogOutputUnit: meta?.roundLogOutputUnit || localCandidate?.roundLogOutputUnit,
             roundLogInputUnit: meta?.roundLogInputUnit || localCandidate?.roundLogInputUnit,
             roundLogItems: Array.isArray(meta?.roundLogItems) ? meta.roundLogItems : localCandidate?.roundLogItems,

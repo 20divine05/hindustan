@@ -51,6 +51,7 @@ export interface HistoryFilterDraft {
   filterOption: 'all' | 'confirmed' | 'unconfirmed' | 'today' | 'week' | 'month';
   sortBy: 'newest' | 'oldest' | 'cft_desc' | 'pieces_desc';
   visibleLimit: number;
+  sheetLogType?: 'cut' | 'round';
 }
 
 const ACTIVE_VIEW_KEY = 'timberpro_active_view';

@@ -73,6 +73,7 @@ import {
 
 interface CalculatorPageProps {
   sheetToEdit?: MeasurementSheet | null;
+  defaultLogType?: 'cut' | 'round';
   onSaved?: (sheet: MeasurementSheet) => void;
   onNewSheet?: () => void;
   businessSettings?: BusinessSettings;
@@ -204,6 +205,7 @@ const CALC_STEP_ORDER: CalcWorkflowStep[] = [1, 3, 4, 5, 6, 7, 15];
 
 export const CalculatorPage: React.FC<CalculatorPageProps> = ({
   sheetToEdit,
+  defaultLogType = 'cut',
   onSaved,
   onNewSheet,
   businessSettings,
@@ -322,7 +324,7 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
   const [ratePerCft] = useState<number>(businessSettings?.ratePerCft || 1200);
 
   // Round Log Flow State
-  const [logType, setLogType] = useState<LogType>(seedSheet?.logType || 'cut');
+  const [logType, setLogType] = useState<LogType>(seedSheet?.logType || defaultLogType || 'cut');
   const [roundLogOutputUnit, setRoundLogOutputUnit] = useState<RoundLogOutputUnit>(seedSheet?.roundLogOutputUnit || 'CFT');
   const [roundLogInputUnit, setRoundLogInputUnit] = useState<RoundLogInputUnitType>(seedSheet?.roundLogInputUnit || 'girth_in_length_ft');
   const [roundLogItems, setRoundLogItems] = useState<RoundLogItem[]>(seedSheet?.roundLogItems || []);
@@ -1410,7 +1412,7 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
   };
 
   // Create new clean sheet
-  const handleNewCleanSheet = () => {
+  const handleNewCleanSheet = (nextLogType: LogType = 'cut') => {
     pendingDraftFlushRef.current = null;
     const pending = pendingSavePayloadRef.current;
     pendingSavePayloadRef.current = null;
@@ -1465,7 +1467,7 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
     setTermsOfDelivery('TRANSPORTATION EXTRA\nAPPLICABLE GST EXTRA');
     setNotes('');
     setItems([]);
-    setLogType('cut');
+    setLogType(nextLogType);
     setRoundLogOutputUnit('CFT');
     setRoundLogInputUnit('girth_in_length_ft');
     setRoundLogItems([]);
@@ -3163,7 +3165,7 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
                 customerName={customerName}
                 onNewSheet={() => {
                   if (roundLogItems.length > 0 && !window.confirm('Start a new clean sheet?')) return;
-                  handleNewCleanSheet();
+                  handleNewCleanSheet('round');
                 }}
               />
             ) : roundLogStage === 'sorting' ? (
@@ -3174,7 +3176,7 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
                 customerName={customerName}
                 onNewSheet={() => {
                   if (roundLogItems.length > 0 && !window.confirm('Start a new clean sheet?')) return;
-                  handleNewCleanSheet();
+                  handleNewCleanSheet('round');
                 }}
               />
             ) : (
@@ -3203,7 +3205,7 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
                 customerName={customerName}
                 onNewSheet={() => {
                   if (roundLogItems.length > 0 && !window.confirm('Start a new clean sheet?')) return;
-                  handleNewCleanSheet();
+                  handleNewCleanSheet('round');
                 }}
               />
             )
@@ -4108,7 +4110,7 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
                 <button
                   type="button"
                   className="btn btn-primary"
-                  onClick={handleNewCleanSheet}
+                  onClick={() => handleNewCleanSheet()}
                   style={{
                     width: '100%',
                     justifyContent: 'center',
@@ -4429,7 +4431,7 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
                 <button
                   type="button"
                   className="action-menu-item"
-                  onClick={handleNewCleanSheet}
+                  onClick={() => handleNewCleanSheet()}
                 >
                   <FilePlus size={18} />
                   <div>

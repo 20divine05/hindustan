@@ -19,7 +19,9 @@ import {
   RotateCcw,
   QrCode,
   MessageCircle,
-  X
+  X,
+  CircleDot,
+  Scissors
 } from 'lucide-react';
 import type { MeasurementSheet, BusinessSettings } from '../types';
 import { dbService } from '../services/db';
@@ -44,10 +46,31 @@ import {
 
 interface HistoryPageProps {
   onOpenSheet: (sheet: MeasurementSheet) => void;
-  onNewSheet: () => void;
+  onNewSheet: (logType?: 'cut' | 'round') => void;
   onSheetUpdated?: (sheet: MeasurementSheet) => void;
   businessSettings?: BusinessSettings;
   onUpdateSettings?: (settings: BusinessSettings) => void;
+}
+
+function isRoundLogSheet(sheet: MeasurementSheet): boolean {
+  return (
+    sheet.logType === 'round' ||
+    (Array.isArray(sheet.roundLogItems) &&
+      sheet.roundLogItems.length > 0 &&
+      (!sheet.items || sheet.items.length === 0))
+  );
+}
+
+function getRoundLogSheetVolume(sheet: MeasurementSheet): { value: number; unit: 'CFT' | 'CBM' } {
+  const unit: 'CFT' | 'CBM' = sheet.roundLogOutputUnit === 'CBM' ? 'CBM' : 'CFT';
+  if (unit === 'CBM') {
+    if (Array.isArray(sheet.roundLogItems) && sheet.roundLogItems.length > 0) {
+      const vol = sheet.roundLogItems.reduce((acc, it) => acc + (Number(it.cbm ?? it.volume) || 0), 0);
+      return { value: vol, unit };
+    }
+    return { value: (sheet.totalCft || 0) / 35.3147, unit };
+  }
+  return { value: sheet.totalCft || 0, unit };
 }
 
 interface PaymentConfirmPromptState {
@@ -84,10 +107,13 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
     () => initialFilters?.sortBy || 'newest'
   );
   const [visibleLimit, setVisibleLimit] = useState<number>(() => initialFilters?.visibleLimit || 30);
+  const [sheetLogType, setSheetLogType] = useState<'cut' | 'round'>(
+    () => (initialFilters?.sheetLogType === 'round' ? 'round' : 'cut')
+  );
 
   useEffect(() => {
-    saveHistoryFilterDraft({ searchQuery, filterOption, sortBy, visibleLimit });
-  }, [searchQuery, filterOption, sortBy, visibleLimit]);
+    saveHistoryFilterDraft({ searchQuery, filterOption, sortBy, visibleLimit, sheetLogType });
+  }, [searchQuery, filterOption, sortBy, visibleLimit, sheetLogType]);
 
   const [sheetToDelete, setSheetToDelete] = useState<MeasurementSheet | null>(null);
   const [sheetToUnconfirm, setSheetToUnconfirm] = useState<MeasurementSheet | null>(null);
@@ -454,13 +480,25 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
     }
   };
 
+  const { cutSheets, roundSheets } = useMemo(() => {
+    const cut: MeasurementSheet[] = [];
+    const round: MeasurementSheet[] = [];
+    for (const s of sheets) {
+      if (isRoundLogSheet(s)) round.push(s);
+      else cut.push(s);
+    }
+    return { cutSheets: cut, roundSheets: round };
+  }, [sheets]);
+
+  const activeCategorySheets = sheetLogType === 'round' ? roundSheets : cutSheets;
+
   const { confirmedCount, pendingCount } = useMemo(() => {
     let confirmed = 0;
-    for (const s of sheets) {
+    for (const s of activeCategorySheets) {
       if (s.isConfirmed) confirmed++;
     }
-    return { confirmedCount: confirmed, pendingCount: sheets.length - confirmed };
-  }, [sheets]);
+    return { confirmedCount: confirmed, pendingCount: activeCategorySheets.length - confirmed };
+  }, [activeCategorySheets]);
 
   // Filter & sort sheets (memoized so typing/toggling never re-sorts unnecessarily)
   const sortedSheets = useMemo(() => {
@@ -468,7 +506,7 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
     const todayStr = now.toISOString().split('T')[0];
     const q = searchQuery.toLowerCase();
 
-    const filtered = sheets.filter((sheet) => {
+    const filtered = activeCategorySheets.filter((sheet) => {
       if (q) {
         const matchesSearch =
           sheet.sheetName.toLowerCase().includes(q) ||
@@ -510,7 +548,7 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
       }
       return 0;
     });
-  }, [sheets, searchQuery, filterOption, sortBy]);
+  }, [activeCategorySheets, searchQuery, filterOption, sortBy]);
 
   const visibleSheets = useMemo(
     () => (searchQuery.trim() ? sortedSheets : sortedSheets.slice(0, visibleLimit)),
@@ -534,15 +572,95 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
           }}
         >
           <div>
-            <h2 style={{ fontSize: '1.4rem', margin: 0 }}>Measurement Sheet Records</h2>
+            <h2 style={{ fontSize: '1.4rem', margin: 0 }}>
+              {sheetLogType === 'round' ? 'Round Log Sheet Records' : 'Measurement Sheet Records'}
+            </h2>
             <p style={{ margin: '0.25rem 0 0', fontSize: '0.88rem', color: 'var(--text-muted)' }}>
-              Manage, search, export, and reopen your historical timber calculations
+              {sheetLogType === 'round'
+                ? 'Manage, search, export, and reopen your Round Log (Hoppus) sheets'
+                : 'Manage, search, export, and reopen your historical timber calculations'}
             </p>
           </div>
 
-          <button type="button" className="btn btn-primary btn-sm" onClick={onNewSheet}>
-            <Plus size={16} /> New Sheet
-          </button>
+          <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem' }}>
+            <div
+              role="tablist"
+              aria-label="Sheet Category Switcher"
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '0.3rem',
+                padding: '0.25rem',
+                borderRadius: '10px',
+                backgroundColor: 'var(--bg-subtle, #f1f5f9)',
+                border: '1px solid var(--border-medium, #cbd5e1)'
+              }}
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={sheetLogType === 'cut'}
+                className="btn btn-sm"
+                onClick={() => {
+                  setSheetLogType('cut');
+                  setVisibleLimit(30);
+                }}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '0.35rem',
+                  padding: '0.38rem 0.72rem',
+                  fontSize: '0.8rem',
+                  fontWeight: 800,
+                  borderRadius: '7px',
+                  border: 'none',
+                  backgroundColor: sheetLogType === 'cut' ? '#0f172a' : 'transparent',
+                  color: sheetLogType === 'cut' ? '#ffffff' : '#475569',
+                  boxShadow: sheetLogType === 'cut' ? '0 2px 6px rgba(15, 23, 42, 0.22)' : 'none',
+                  cursor: 'pointer'
+                }}
+              >
+                <Scissors size={14} />
+                <span>Timber Sheets ({cutSheets.length})</span>
+              </button>
+
+              <button
+                type="button"
+                role="tab"
+                aria-selected={sheetLogType === 'round'}
+                className="btn btn-sm"
+                onClick={() => {
+                  setSheetLogType('round');
+                  setVisibleLimit(30);
+                }}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '0.35rem',
+                  padding: '0.38rem 0.72rem',
+                  fontSize: '0.8rem',
+                  fontWeight: 800,
+                  borderRadius: '7px',
+                  border: 'none',
+                  backgroundColor: sheetLogType === 'round' ? '#78350f' : 'transparent',
+                  color: sheetLogType === 'round' ? '#ffffff' : '#475569',
+                  boxShadow: sheetLogType === 'round' ? '0 2px 6px rgba(120, 53, 15, 0.25)' : 'none',
+                  cursor: 'pointer'
+                }}
+              >
+                <CircleDot size={14} />
+                <span>Round Log Sheets ({roundSheets.length})</span>
+              </button>
+            </div>
+
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              onClick={() => onNewSheet(sheetLogType)}
+            >
+              <Plus size={16} /> {sheetLogType === 'round' ? 'New Round Log' : 'New Sheet'}
+            </button>
+          </div>
         </div>
 
         {/* Filter and Search Bar */}
@@ -624,7 +742,7 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
               setVisibleLimit(30);
             }}
           >
-            All ({sheets.length})
+            All ({activeCategorySheets.length})
           </button>
           <button
             type="button"
@@ -702,17 +820,19 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
           <div style={{ textAlign: 'center', padding: '3.5rem 1rem', color: 'var(--text-muted)' }}>
             <FileSpreadsheet size={40} color="var(--primary-600)" style={{ marginBottom: '0.75rem' }} />
             <h4 style={{ color: 'var(--text-main)', fontSize: '1.1rem', margin: '0 0 0.5rem' }}>
-              No measurement sheets found
+              {sheetLogType === 'round' ? 'No round log sheets found' : 'No measurement sheets found'}
             </h4>
             <p style={{ fontSize: '0.9rem', margin: '0 0 1.25rem' }}>
               {searchQuery || filterOption !== 'all'
                 ? (filterOption === 'confirmed'
                     ? 'No confirmed sheets found. Click the checkbox on any sheet to mark it as confirmed.'
                     : 'Try adjusting your search criteria or filters.')
-                : 'Create your first measurement sheet in the calculator.'}
+                : (sheetLogType === 'round'
+                    ? 'Create your first round log tally sheet in the calculator.'
+                    : 'Create your first measurement sheet in the calculator.')}
             </p>
-            <button type="button" className="btn btn-primary btn-sm" onClick={onNewSheet}>
-              <Plus size={16} /> Create Sheet
+            <button type="button" className="btn btn-primary btn-sm" onClick={() => onNewSheet(sheetLogType)}>
+              <Plus size={16} /> {sheetLogType === 'round' ? 'Create Round Log Sheet' : 'Create Sheet'}
             </button>
           </div>
         ) : (
@@ -729,8 +849,8 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
                   <th>Date</th>
                   <th style={{ textAlign: 'right' }}>Entries</th>
                   <th style={{ textAlign: 'right' }}>Pieces</th>
-                  <th style={{ textAlign: 'right' }}>Total CFT</th>
-                  <th style={{ textAlign: 'right' }}>Total SQFT</th>
+                  <th style={{ textAlign: 'right' }}>{sheetLogType === 'round' ? 'Total Volume' : 'Total CFT'}</th>
+                  <th style={{ textAlign: 'right' }}>{sheetLogType === 'round' ? 'Unit' : 'Total SQFT'}</th>
                   <th style={{ textAlign: 'right' }}>Total Price</th>
                   <th style={{ textAlign: 'center', width: '235px' }}>Actions</th>
                 </tr>
@@ -790,7 +910,22 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
                             >
                               {sheet.sheetName}
                             </span>
-                            {sheet.isConfirmed && (
+                            {isRoundLogSheet(sheet) && (
+                      <span
+                        style={{
+                          fontSize: '0.65rem',
+                          fontWeight: 800,
+                          color: '#92400e',
+                          backgroundColor: '#fef3c7',
+                          border: '1px solid #fcd34d',
+                          padding: '1px 5px',
+                          borderRadius: '3px'
+                        }}
+                      >
+                        Round Log &bull; {getRoundLogSheetVolume(sheet).unit}
+                      </span>
+                    )}
+                    {sheet.isConfirmed && (
                               <span
                                 style={{
                                   fontSize: '0.65rem',
@@ -864,11 +999,29 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
                     </td>
 
                     <td className="col-numeric col-cft">
-                      {formatValue(sheet.totalCft, 3)}
+                      {isRoundLogSheet(sheet)
+                        ? formatValue(getRoundLogSheetVolume(sheet).value, 3)
+                        : formatValue(sheet.totalCft, 3)}
                     </td>
 
                     <td className="col-numeric col-sqft">
-                      {formatValue(sheet.totalSqft, 3)}
+                      {isRoundLogSheet(sheet) ? (
+                        <span
+                          style={{
+                            fontSize: '0.72rem',
+                            fontWeight: 800,
+                            padding: '2px 7px',
+                            borderRadius: '999px',
+                            backgroundColor: '#fef3c7',
+                            color: '#92400e',
+                            border: '1px solid #fcd34d'
+                          }}
+                        >
+                          {getRoundLogSheetVolume(sheet).unit}
+                        </span>
+                      ) : (
+                        formatValue(sheet.totalSqft, 3)
+                      )}
                     </td>
 
                     <td className="col-numeric" style={{ fontWeight: 800, color: '#0f766e', whiteSpace: 'nowrap' }}>
@@ -1015,6 +1168,21 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
                     >
                       {sheet.customerName || 'Direct Customer'}
                     </strong>
+                    {isRoundLogSheet(sheet) && (
+                      <span
+                        style={{
+                          fontSize: '0.65rem',
+                          fontWeight: 800,
+                          color: '#92400e',
+                          backgroundColor: '#fef3c7',
+                          border: '1px solid #fcd34d',
+                          padding: '1px 5px',
+                          borderRadius: '3px'
+                        }}
+                      >
+                        Round Log &bull; {getRoundLogSheetVolume(sheet).unit}
+                      </span>
+                    )}
                     {sheet.isConfirmed && (
                       <span
                         style={{
@@ -1067,12 +1235,20 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
                     {sheet.totalEntries || 0} rows • {formatCompact(sheet.totalPieces)} pcs
                   </span>
                   <div style={{ display: 'flex', gap: '0.5rem' }}>
-                    <span style={{ color: 'var(--primary-800)', fontWeight: 800 }}>
-                      {formatValue(sheet.totalCft, 3)} CFT
-                    </span>
-                    <span style={{ color: '#b45309' }}>
-                      {formatValue(sheet.totalSqft, 2)} SQFT
-                    </span>
+                    {isRoundLogSheet(sheet) ? (
+                      <span style={{ color: '#92400e', fontWeight: 800 }}>
+                        {formatValue(getRoundLogSheetVolume(sheet).value, 3)} {getRoundLogSheetVolume(sheet).unit}
+                      </span>
+                    ) : (
+                      <>
+                        <span style={{ color: 'var(--primary-800)', fontWeight: 800 }}>
+                          {formatValue(sheet.totalCft, 3)} CFT
+                        </span>
+                        <span style={{ color: '#b45309' }}>
+                          {formatValue(sheet.totalSqft, 2)} SQFT
+                        </span>
+                      </>
+                    )}
                   </div>
                 </div>
                 <div style={{
