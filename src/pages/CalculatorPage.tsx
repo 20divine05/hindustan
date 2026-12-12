@@ -364,7 +364,9 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
     seedSheet?.customGstTaxableAmount || 0
   );
 
-  const [gstPercent, setGstPercent] = useState<number>(seedSheet?.gstPercent !== undefined ? seedSheet.gstPercent : 18);
+  const [gstPercent, setGstPercent] = useState<number>(
+    seedSheet?.gstPercent && seedSheet.gstPercent > 0 ? seedSheet.gstPercent : 18
+  );
   const [advanceAmount, setAdvanceAmount] = useState<number>(seedSheet?.advanceAmount || 0);
 
   // Invoice & Dispatch editable fields for Final Invoice
@@ -545,7 +547,7 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
         setTargetPayableAmount('');
       }
       setCustomGstTaxableAmount(sheetToEdit.customGstTaxableAmount || 0);
-      setGstPercent(sheetToEdit.gstPercent !== undefined ? sheetToEdit.gstPercent : 18);
+      setGstPercent(sheetToEdit.gstPercent && sheetToEdit.gstPercent > 0 ? sheetToEdit.gstPercent : 18);
       setAdvanceAmount(sheetToEdit.advanceAmount || 0);
       setInvoiceNo(
         sheetToEdit.proformaExportData?.invoiceNo ||
@@ -1111,7 +1113,7 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
         amount: discountAmount
       },
       customGstTaxableAmount: customGstTaxableAmount > 0 ? customGstTaxableAmount : 0,
-      gstPercent,
+      gstPercent: customGstTaxableAmount > 0 ? gstPercent : 0,
       finalGrandTotal: (finalGrandTotal && finalGrandTotal > 0) ? finalGrandTotal : totalBeforeDiscount,
       advanceAmount: advanceAmount > 0 ? advanceAmount : undefined,
       isConfirmed: isConfirmedRef.current,
@@ -1656,7 +1658,7 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
       },
       discountAmount,
       discountDesc: discountMode === 'percentage' ? `${discountValue}%` : undefined,
-      gstPercent,
+      gstPercent: customGstTaxableAmount > 0 ? gstPercent : 0,
       gstTaxableBase: customGstTaxableAmount > 0 ? gstTaxableBase : 0,
       finalGrandTotal,
       advanceAmount: advanceAmount > 0 ? advanceAmount : undefined,
@@ -5006,7 +5008,7 @@ export const CalculatorPage: React.FC<CalculatorPageProps> = ({
               }}
               discountAmount={discountAmount}
               discountDesc={discountMode === 'percentage' ? `${discountValue}%` : undefined}
-              gstPercent={gstPercent}
+              gstPercent={customGstTaxableAmount > 0 ? gstPercent : 0}
               gstTaxableBase={customGstTaxableAmount > 0 ? gstTaxableBase : 0}
               gstAmount={gstAmount}
               finalGrandTotal={finalGrandTotal}

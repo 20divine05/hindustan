@@ -284,7 +284,7 @@ export const PrintableProformaInvoice: React.FC<PrintableProformaInvoiceProps> =
   additionalCharges,
   discountAmount = 0,
   discountDesc = '',
-  gstPercent: _gstPercent = 0,
+  gstPercent = 0,
   gstTaxableBase: _gstTaxableBase,
   gstAmount = 0,
   finalGrandTotal,
@@ -836,7 +836,7 @@ export const PrintableProformaInvoice: React.FC<PrintableProformaInvoiceProps> =
                         <tr className={`p-item-row ${chargeIdx++ % 2 === 0 ? 'zebra-even' : 'zebra-odd'}`}>
                           <td></td>
                           <td colSpan={3} className="text-right font-bold" style={{ paddingRight: '8px', textTransform: 'uppercase' }}>
-                            GST
+                            GST{gstPercent > 0 ? ` (${gstPercent}%)` : ''}
                           </td>
                           <td className="text-right p-mono font-bold" style={{ paddingRight: '8px' }}>
                             {renderWithSmallDecimalHtml(formatIndianCurrency(gstAmount))}
@@ -1158,7 +1158,7 @@ export const PrintableProformaInvoice: React.FC<PrintableProformaInvoiceProps> =
                         <tr className={`p-item-row ${chargeIdx++ % 2 === 0 ? 'zebra-even' : 'zebra-odd'}`}>
                           <td className="text-center"></td>
                           <td colSpan={chargeSpan} className="text-right font-bold" style={{ paddingRight: '8px', textTransform: 'uppercase' }}>
-                            GST
+                            GST{gstPercent > 0 ? ` (${gstPercent}%)` : ''}
                           </td>
                           <td className="text-right p-mono font-bold" style={{ paddingRight: '8px' }}>
                             {renderWithSmallDecimalHtml(formatIndianCurrency(gstAmount))}
