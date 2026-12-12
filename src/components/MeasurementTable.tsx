@@ -1,7 +1,7 @@
 import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { Plus, Trash2, Copy, AlertCircle, CornerDownLeft, X, Pencil } from 'lucide-react';
-import type { MeasurementItem, ReadyBoardSize } from '../types';
+import type { MeasurementItem, ReadyBoardSize, SheetBrand } from '../types';
 import { calculateRFT, calculateRow, calculateSheetAmount, calculateSheetSqft, calculateTotals, formatValue, isCftRftOnlyWood, isRftEligibleWood, isTimberRftBilled, isTimberSqftBilled, normalizeTeakGrade, resolveSheetRateUnit } from '../utils/calculator';
 import { formatIndianCurrency } from '../utils/indianNumberWords';
 import { generateId } from '../services/db';
@@ -24,7 +24,7 @@ export const CUT_LOG_WOOD_OPTIONS = [
 export const WOOD_SPECIES_OPTIONS = CUT_LOG_WOOD_OPTIONS;
 
 export const TEAK_GRADES = ['1st', 'M', '2nd'] as const;
-export const SHEET_BRANDS = ['Red Tag', 'Mine Gold', 'Magnus'] as const;
+export const SHEET_BRANDS = ['Red Tag', 'Mine Gold', 'Magnus', 'K Board'] as const;
 export const READY_BOARD_SIZES = ['8 × 6', '8 × 9', '8 × 12', '8 × 18', '8 × 24', '8 × 48'] as const;
 
 interface MeasurementTableProps {
@@ -58,7 +58,7 @@ export const MeasurementTable: React.FC<MeasurementTableProps> = ({
 
   // Plywood & Ready Board & Teak Grade States
   const [selectedTeakGrade, setSelectedTeakGrade] = useState<'1st' | 'M' | '2nd' | string>(() => initialQuickDraft?.selectedTeakGrade || '1st');
-  const [selectedBrand, setSelectedBrand] = useState<'Red Tag' | 'Mine Gold' | 'Magnus'>(() => initialQuickDraft?.selectedBrand || 'Red Tag');
+  const [selectedBrand, setSelectedBrand] = useState<SheetBrand>(() => initialQuickDraft?.selectedBrand || 'Red Tag');
   const [selectedReadyBoardSize, setSelectedReadyBoardSize] = useState<ReadyBoardSize>(() => initialQuickDraft?.selectedReadyBoardSize || '8 × 9');
 
   // Modal state for editing price / rate of a row
@@ -1000,7 +1000,7 @@ export const MeasurementTable: React.FC<MeasurementTableProps> = ({
           {/* Sub-options for Plywood */}
           {isPlywood && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem', marginBottom: '0.45rem' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', overflowX: 'auto', padding: '0.1rem 0' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', flexWrap: 'wrap', padding: '0.1rem 0' }}>
                 <span style={{ fontSize: '0.75rem', fontWeight: 800, color: 'var(--primary-800)', whiteSpace: 'nowrap' }}>Brand:</span>
                 {SHEET_BRANDS.map((brand) => (
                   <button
@@ -1031,7 +1031,7 @@ export const MeasurementTable: React.FC<MeasurementTableProps> = ({
           {/* Sub-options for Ready Board */}
           {isReadyBoard && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem', marginBottom: '0.45rem' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', overflowX: 'auto', padding: '0.1rem 0' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', flexWrap: 'wrap', padding: '0.1rem 0' }}>
                 <span style={{ fontSize: '0.75rem', fontWeight: 800, color: 'var(--primary-800)', whiteSpace: 'nowrap' }}>Brand:</span>
                 {SHEET_BRANDS.map((brand) => (
                   <button

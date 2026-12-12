@@ -360,8 +360,8 @@ export function getCutLogItemSectionHeading(it: {
 
 /**
  * Returns formatted Description of Goods:
- * - Plywood: 8 × 4 (Red Tag) / 8 × 4 (Mine Gold) / 8 × 4 (Magnus)
- * - Ready Board: 8 × 9 (Red Tag) / 8 × 12 (Mine Gold) / 8 × 24 (Magnus) etc.
+ * - Plywood: 8 × 4 (Red Tag) / 8 × 4 (Mine Gold) / 8 × 4 (Magnus) / 8 × 4 (K Board)
+ * - Ready Board: 8 × 9 (Red Tag) / 8 × 12 (Mine Gold) / 8 × 24 (Magnus) / 8 × 9 (K Board) etc.
  * - Timber: Length × Width × Thick
  */
 export function getCutLogItemDescription(it: {
