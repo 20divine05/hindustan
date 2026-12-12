@@ -62,6 +62,9 @@ export type GirthSlabType =
 export interface RoundLogItem {
   id: string;
   serialNumber: number;
+  isSubLog?: boolean;
+  subLogSuffix?: string;
+  logNumberLabel?: string;
   woodType?: string;
   girth: number | '';
   girthFt?: number | '';

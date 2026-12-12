@@ -268,8 +268,14 @@ export function calculateRoundLogTotals(
   let totalAmount = 0;
 
   for (const it of items) {
-    const p = typeof it.pieces === 'number' ? it.pieces : 0;
+    const g = typeof it.girth === 'number' ? it.girth : 0;
+    const gInP = typeof it.girthInPart === 'number' ? it.girthInPart : 0;
+    const l = typeof it.length === 'number' ? it.length : 0;
     const vol = typeof it.volume === 'number' ? it.volume : 0;
+    const hasValidDims = vol > 0 || (l > 0 && (g > 0 || gInP > 0));
+    if (!hasValidDims) continue;
+
+    const p = typeof it.pieces === 'number' && it.pieces > 0 ? it.pieces : 1;
     const cft = typeof it.cft === 'number' ? it.cft : (it.outputUnit === 'CFT' ? vol : vol * 35.3147);
     const cbm = typeof it.cbm === 'number' ? it.cbm : (it.outputUnit === 'CBM' ? vol : vol / 35.3147);
     const amt = typeof it.amount === 'number' ? it.amount : 0;
@@ -282,7 +288,13 @@ export function calculateRoundLogTotals(
   }
 
   return {
-    totalEntries: items.length,
+    totalEntries: items.filter((it) => {
+      const g = typeof it.girth === 'number' ? it.girth : 0;
+      const gInP = typeof it.girthInPart === 'number' ? it.girthInPart : 0;
+      const l = typeof it.length === 'number' ? it.length : 0;
+      const vol = typeof it.volume === 'number' ? it.volume : 0;
+      return vol > 0 || (l > 0 && (g > 0 || gInP > 0));
+    }).length,
     totalPieces,
     totalVolume: Math.round(totalVolume * 10000) / 10000,
     totalCft: Math.round(totalCft * 10000) / 10000,
@@ -702,25 +714,72 @@ export function groupRoundLogsBySlabFirst(
   return { slabSections, overallTotals };
 }
 
+/** Converts a 1-based sub-log index (1, 2, ..., 27) into alphabetical suffix ('a', 'b', ..., 'aa'). */
+export function indexToAlphaSuffix(n: number): string {
+  if (n <= 0 || !Number.isFinite(n)) return 'a';
+  let num = Math.floor(n);
+  let res = '';
+  while (num > 0) {
+    num--;
+    res = String.fromCharCode(97 + (num % 26)) + res;
+    num = Math.floor(num / 26);
+  }
+  return res;
+}
+
+/** Formats round log number cleanly (e.g. "6", "6(a)", "6(b)"). */
+export function formatRoundLogNo(item: {
+  serialNumber?: number;
+  isSubLog?: boolean;
+  subLogSuffix?: string;
+  logNumberLabel?: string;
+}): string {
+  if (item.logNumberLabel) return item.logNumberLabel;
+  const base = item.serialNumber || 1;
+  if (item.isSubLog) {
+    return `${base}(${item.subLogSuffix || 'a'})`;
+  }
+  return String(base);
+}
+
 /**
  * Re-indexes Round Log item serial numbers sequentially per wood species.
- * Within each wood species, logs are numbered 1, 2, 3... in the order they appear.
- * When switching woods, the new wood starts at 1, and returning to a previous wood
- * continues from the next highest number for that wood species.
- * If a row is deleted, the remaining rows of that wood species are renumbered 1, 2, 3...
+ * Main logs increment 1, 2, 3...; sub-logs under the current main log keep that parent number
+ * and receive alphabetical suffixes: N(a), N(b), N(c)...
  */
 export function reindexRoundLogsPerSpecies(items: RoundLogItem[]): RoundLogItem[] {
-  const speciesCounters = new Map<string, number>();
+  const speciesCounters = new Map<string, { main: number; sub: number }>();
 
   return items.map((item) => {
     const rawWood = (item.woodType || 'Mahagony').trim();
     const woodKey = rawWood.toUpperCase();
-    const currentNum = (speciesCounters.get(woodKey) || 0) + 1;
-    speciesCounters.set(woodKey, currentNum);
+    const state = speciesCounters.get(woodKey) || { main: 0, sub: 0 };
 
+    if (item.isSubLog) {
+      if (state.main === 0) {
+        state.main = 1;
+      }
+      state.sub += 1;
+      speciesCounters.set(woodKey, state);
+      const suffix = indexToAlphaSuffix(state.sub);
+      return {
+        ...item,
+        isSubLog: true,
+        serialNumber: state.main,
+        subLogSuffix: suffix,
+        logNumberLabel: `${state.main}(${suffix})`
+      };
+    }
+
+    state.main += 1;
+    state.sub = 0;
+    speciesCounters.set(woodKey, state);
     return {
       ...item,
-      serialNumber: currentNum
+      isSubLog: false,
+      serialNumber: state.main,
+      subLogSuffix: undefined,
+      logNumberLabel: String(state.main)
     };
   });
 }
@@ -777,11 +836,17 @@ export function groupRoundLogsBySpeciesFirst(
     { id: 'above_60', title: 'Above 60"', rangeLabel: '≥60"' },
   ];
 
-  // 1. Reindex per wood species first so serialNumber is 1, 2, 3... per species
+  // 1. Reindex per wood species first so serialNumber / N(a) stay exact, then keep valid entered logs
   const reindexedItems = reindexRoundLogsPerSpecies(items || []);
+  const validReindexed = reindexedItems.filter((it) => {
+    const g = typeof it.girth === 'number' ? it.girth : 0;
+    const gInP = typeof it.girthInPart === 'number' ? it.girthInPart : 0;
+    const l = typeof it.length === 'number' ? it.length : 0;
+    return l > 0 && (g > 0 || gInP > 0);
+  });
 
   // 2. Normalize dimensions
-  const normalizedItems = reindexedItems.map((it) => {
+  const normalizedItems = validReindexed.map((it) => {
     const g = typeof it.girth === 'number' ? it.girth : 0;
     const gInP = typeof it.girthInPart === 'number' ? it.girthInPart : 0;
     const l = typeof it.length === 'number' ? it.length : 0;

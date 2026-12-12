@@ -3,6 +3,7 @@ import { FileDown, Printer, FileText, AlertCircle, Copy, Check, Download } from 
 import { dbService } from '../services/db';
 import type { ProformaInvoiceExportData } from '../utils/exportPdf';
 import { formatIndianCurrency } from '../utils/indianNumberWords';
+import { formatRoundLogNo } from '../utils/roundLogCalculator';
 import { calculateRFT, calculateTotals, calculateSheetAmount, calculateSheetSqft, isCftRftOnlyWood, isTimberRftBilled, isTimberSqftBilled, resolveSheetRateUnit, resolveSheetWidth, getCutLogItemSectionHeading, getCutLogItemDescription, sortTimberEntries } from '../utils/calculator';
 import { dataUrlToFile, resolveBusinessSettings } from '../utils/businessSettings';
 import { PAYMENT_QR_BASE64 } from '../utils/paymentQrBase64';
@@ -111,7 +112,7 @@ export const PublicInvoicePage: React.FC<PublicInvoicePageProps> = ({
 
     const roundInvoiceItems = (sheet.roundLogItems || []).map((it, idx) => ({
       slNo: idx + 1,
-      description: `Log ${it.serialNumber || idx + 1}: ${it.girthFtInStr ? `G: ${it.girthFtInStr}` : `G: ${it.girth}"`} × L: ${it.length}'${it.slabLabel ? ` [${it.slabLabel}]` : ''}`,
+      description: `Log ${formatRoundLogNo(it)}: ${it.girthFtInStr ? `G: ${it.girthFtInStr}` : `G: ${it.girth}"`} × L: ${it.length}'${it.slabLabel ? ` [${it.slabLabel}]` : ''}`,
       woodType: it.woodType || 'ROUND LOG',
       hsn: '4403',
       cft: roundLogOutputUnit === 'CFT' ? (it.volume || 0) : (it.cft || (it.volume || 0) * 35.3147),

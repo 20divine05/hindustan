@@ -7,7 +7,7 @@ import { PAYMENT_QR_BASE64 } from '../utils/paymentQrBase64';
 import { resolveBusinessSettings } from '../utils/businessSettings';
 import type { ProformaInvoiceExportData } from '../utils/exportPdf';
 import { renderDimensionHtml, renderWithSmallDecimalHtml, renderAdvanceFooterRows, renderWidthSpacerRow, getCftIntWidthCh } from './PrintableProformaInvoice';
-import { groupRoundLogsBySpeciesFirst, getRoundLogUnitConfig } from '../utils/roundLogCalculator';
+import { formatRoundLogNo, groupRoundLogsBySpeciesFirst, getRoundLogUnitConfig } from '../utils/roundLogCalculator';
 import { calculateRFT, formatValue, calculateSheetAmount, isCftRftOnlyWood, isTimberRftBilled, isTimberSqftBilled, resolveSheetRateUnit, resolveSheetWidth, getCutLogItemDescription, getCutLogItemSectionHeading, hasWidthGroupTransition } from '../utils/calculator';
 import './ProformaInvoice.css';
 
@@ -1175,7 +1175,7 @@ export const ProformaInvoiceModal: React.FC<ProformaInvoiceProps> = ({
                                       {slNo}
                                     </td>
                                     <td className="text-center font-bold" style={{ color: 'var(--primary-700, #4b3621)' }}>
-                                      {it.serialNumber || (itemIdx + 1)}
+                                      {formatRoundLogNo(it)}
                                     </td>
                                     <td className="text-center font-bold">{lStr}</td>
                                     <td className="text-center font-bold">{gStr}</td>

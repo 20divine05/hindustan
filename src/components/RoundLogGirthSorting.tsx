@@ -3,6 +3,7 @@ import { Layers, Plus } from 'lucide-react';
 import type { RoundLogItem, RoundLogOutputUnit, RoundLogInputUnitType } from '../types';
 import {
   calculateRoundLogTotals,
+  formatRoundLogNo,
   groupRoundLogsBySpeciesAndSlab,
   GIRTH_SLAB_LIST,
   getRoundLogUnitConfig
@@ -195,7 +196,7 @@ export const RoundLogGirthSorting: React.FC<RoundLogGirthSortingProps> = ({
                     return (
                       <tr key={it.id} style={{ borderBottom: '1px solid var(--border-light)', fontSize: '0.8rem' }}>
                         <td style={{ textAlign: 'center', fontFamily: 'var(--font-mono)', fontWeight: 700, color: 'var(--primary-700)', padding: '0.3rem 0.2rem' }}>
-                          Log {it.serialNumber}
+                          Log {formatRoundLogNo(it)}
                         </td>
                         <td style={{ textAlign: 'center', fontWeight: 700, padding: '0.3rem 0.2rem' }}>
                           {l} {unitConfig.lengthUnit}
@@ -369,7 +370,7 @@ export const RoundLogGirthSorting: React.FC<RoundLogGirthSortingProps> = ({
                           >
                             <div style={{ minWidth: '50px' }}>
                               <span style={{ fontSize: '0.72rem', fontWeight: 900, color: 'var(--primary-700)', fontFamily: 'var(--font-mono)' }}>
-                                Log {it.serialNumber}
+                                Log {formatRoundLogNo(it)}
                               </span>
                             </div>
 

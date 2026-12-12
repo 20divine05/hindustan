@@ -4,6 +4,7 @@ import { Plus, Trash2, AlertCircle, CornerDownLeft, Sliders } from 'lucide-react
 import type { RoundLogItem, RoundLogOutputUnit, RoundLogInputUnitType } from '../types';
 import {
   calculateRoundLogTotals,
+  formatRoundLogNo,
   getRoundLogUnitConfig,
   computeRoundLogDimensions,
   reindexRoundLogsPerSpecies,
@@ -98,6 +99,7 @@ export const RoundLogTable: React.FC<RoundLogTableProps> = ({
   const girthInputRef = useRef<HTMLInputElement>(null);
   const girthInPartInputRef = useRef<HTMLInputElement>(null);
   const lengthInputRef = useRef<HTMLInputElement>(null);
+  const rowLengthInputRefs = useRef<Record<string, HTMLInputElement | null>>({});
   const listBottomRef = useRef<HTMLDivElement>(null);
 
   // Mobile virtual keyboard & responsive viewport tracking (no scroll/resize re-renders)
@@ -142,9 +144,10 @@ export const RoundLogTable: React.FC<RoundLogTableProps> = ({
     ? (customWoodType.trim() || 'Custom Wood')
     : selectedWoodOption;
 
-  const nextLogNumberForActiveWood = items.filter(
-    (it) => (it.woodType || 'Silver Wood').trim().toUpperCase() === activeWoodSpecies.trim().toUpperCase()
-  ).length + 1;
+  const mainLogsForActiveWood = items.filter(
+    (it) => !it.isSubLog && (it.woodType || 'Silver Wood').trim().toUpperCase() === activeWoodSpecies.trim().toUpperCase()
+  );
+  const nextLogNumberForActiveWood = mainLogsForActiveWood.length + 1;
 
   // In-place row field updates (Girth, Length, Wood Type)
   const handleUpdateItem = (
@@ -189,17 +192,18 @@ export const RoundLogTable: React.FC<RoundLogTableProps> = ({
         outputUnit: target.outputUnit || outputUnit
       });
 
-      target.volume = comp.volume;
-      target.cft = comp.cft;
-      target.cbm = comp.cbm;
-      target.girthInches = comp.girthInches;
-      target.girthFtInStr = comp.girthFtInStr;
+      const hasValidDims = l > 0 && (g > 0 || gInP > 0);
+      target.volume = hasValidDims ? comp.volume : 0;
+      target.cft = hasValidDims ? comp.cft : 0;
+      target.cbm = hasValidDims ? comp.cbm : 0;
+      target.girthInches = hasValidDims ? comp.girthInches : 0;
+      target.girthFtInStr = hasValidDims ? comp.girthFtInStr : '';
       target.slabId = comp.slab.id;
       target.slabLabel = comp.slab.label;
-      target.pieces = 1;
+      target.pieces = hasValidDims ? 1 : 0;
 
       const rowRate = typeof target.rate === 'number' && target.rate > 0 ? target.rate : 0;
-      target.amount = rowRate > 0 ? Math.round(comp.volume * rowRate * 100) / 100 : 0;
+      target.amount = hasValidDims && rowRate > 0 ? Math.round(comp.volume * rowRate * 100) / 100 : 0;
     }
 
     updated[index] = target;
@@ -305,13 +309,13 @@ export const RoundLogTable: React.FC<RoundLogTableProps> = ({
       ? (customWoodType.trim() || 'Custom Wood')
       : selectedWoodOption;
 
-    const existingCountForSpecies = items.filter(
-      (it) => (it.woodType || 'Silver Wood').trim().toUpperCase() === finalWood.trim().toUpperCase()
+    const existingMainCountForSpecies = items.filter(
+      (it) => !it.isSubLog && (it.woodType || 'Silver Wood').trim().toUpperCase() === finalWood.trim().toUpperCase()
     ).length;
 
     const newItem: RoundLogItem = {
       id: generateId(),
-      serialNumber: existingCountForSpecies + 1,
+      serialNumber: existingMainCountForSpecies + 1,
       woodType: finalWood,
       girth: gFt,
       girthFt: isFtIn ? gFt : undefined,
@@ -351,6 +355,98 @@ export const RoundLogTable: React.FC<RoundLogTableProps> = ({
     lengthInputRef.current?.focus();
     setTimeout(() => {
       lengthInputRef.current?.focus();
+    }, 60);
+  };
+
+  // Add a Sub Log row (Log N(a), N(b), ...) directly on the Round Log table where the user enters details
+  const handleAddSubLog = () => {
+    setQuickError(null);
+    const finalWood = selectedWoodOption.startsWith('Other')
+      ? (customWoodType.trim() || 'Custom Wood')
+      : selectedWoodOption;
+
+    const parsedL = parseFloat(quickLength);
+    const parsedG = parseFloat(quickGirth);
+    const parsedGIn = isFtIn ? (parseFloat(quickGirthInPart) || 0) : 0;
+    const hasQuickValues = !isNaN(parsedL) && parsedL > 0 && !isNaN(parsedG) && (parsedG > 0 || parsedGIn > 0);
+
+    const newId = generateId();
+    let newSubItem: RoundLogItem;
+
+    if (hasQuickValues) {
+      const comp = computeRoundLogDimensions({
+        girth: parsedG,
+        girthInPart: parsedGIn,
+        length: parsedL,
+        pieces: 1,
+        inputUnit: activeInputUnit,
+        outputUnit
+      });
+      newSubItem = {
+        id: newId,
+        serialNumber: 1,
+        isSubLog: true,
+        subLogSuffix: 'a',
+        logNumberLabel: '1(a)',
+        woodType: finalWood,
+        girth: parsedG,
+        girthFt: isFtIn ? parsedG : undefined,
+        girthInPart: isFtIn ? parsedGIn : undefined,
+        girthInches: comp.girthInches,
+        girthFtInStr: comp.girthFtInStr,
+        length: parsedL,
+        pieces: 1,
+        volume: comp.volume,
+        cft: comp.cft,
+        cbm: comp.cbm,
+        slabId: comp.slab.id,
+        slabLabel: comp.slab.label,
+        outputUnit,
+        inputUnit: activeInputUnit,
+        rate: 0,
+        amount: 0
+      };
+      setQuickLength('');
+      setQuickGirth('');
+      setQuickGirthInPart('');
+    } else {
+      newSubItem = {
+        id: newId,
+        serialNumber: 1,
+        isSubLog: true,
+        subLogSuffix: 'a',
+        logNumberLabel: '1(a)',
+        woodType: finalWood,
+        girth: '',
+        girthFt: isFtIn ? '' : undefined,
+        girthInPart: isFtIn ? '' : undefined,
+        girthInches: 0,
+        girthFtInStr: '',
+        length: '',
+        pieces: 0,
+        volume: 0,
+        cft: 0,
+        cbm: 0,
+        outputUnit,
+        inputUnit: activeInputUnit,
+        rate: 0,
+        amount: 0
+      };
+    }
+
+    const reindexed = reindexRoundLogsPerSpecies([...items, newSubItem]);
+    onChange(reindexed);
+
+    setTimeout(() => {
+      if (hasQuickValues) {
+        listBottomRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        lengthInputRef.current?.focus();
+      } else {
+        setIsCalcyFocused(false);
+        const targetInput = rowLengthInputRefs.current[newId];
+        targetInput?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        targetInput?.focus();
+      }
     }, 60);
   };
 
@@ -621,6 +717,31 @@ export const RoundLogTable: React.FC<RoundLogTableProps> = ({
 
             <button
               type="button"
+              tabIndex={-1}
+              onClick={handleAddSubLog}
+              title={`Add Sub Log row (Log ${Math.max(1, nextLogNumberForActiveWood - 1)}(a), (b)...)`}
+              style={{
+                padding: '0.45rem 0.68rem',
+                borderRadius: '8px',
+                border: '1.5px solid #f59e0b',
+                backgroundColor: '#fef3c7',
+                color: '#92400e',
+                fontWeight: 800,
+                fontSize: '0.82rem',
+                cursor: 'pointer',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '0.25rem',
+                whiteSpace: 'nowrap',
+                flexShrink: 0
+              }}
+            >
+              <Plus size={14} />
+              <span>Sub</span>
+            </button>
+
+            <button
+              type="button"
               className="btn btn-primary quick-add-submit-btn"
               onClick={() => handleQuickAdd()}
               style={{ flex: 1 }}
@@ -701,8 +822,16 @@ export const RoundLogTable: React.FC<RoundLogTableProps> = ({
 
                   return (
                     <tr key={item.id} style={{ opacity: isRowValid ? 1 : 0.85 }}>
-                      <td style={{ textAlign: 'center', fontFamily: 'var(--font-mono)', fontWeight: 800, color: 'var(--primary-700)', padding: '0.25rem 0.1rem' }}>
-                        Log {item.serialNumber}
+                      <td
+                        style={{
+                          textAlign: 'center',
+                          fontFamily: 'var(--font-mono)',
+                          fontWeight: 800,
+                          color: item.isSubLog ? '#b45309' : 'var(--primary-700)',
+                          padding: '0.25rem 0.1rem'
+                        }}
+                      >
+                        Log {formatRoundLogNo(item)}
                       </td>
 
                       <td>
@@ -731,6 +860,9 @@ export const RoundLogTable: React.FC<RoundLogTableProps> = ({
 
                       <td style={{ textAlign: 'center', padding: '0.2rem 0.05rem' }}>
                         <input
+                          ref={(el) => {
+                            rowLengthInputRefs.current[item.id] = el;
+                          }}
                           type="number"
                           step="any"
                           min="0"
@@ -917,9 +1049,9 @@ export const RoundLogTable: React.FC<RoundLogTableProps> = ({
                   }}
                 >
                   {/* Log No & Tree Name ONLY */}
-                  <div style={{ width: '56px', minWidth: '56px', overflow: 'hidden', lineHeight: 1.15 }}>
-                    <span style={{ fontSize: '0.65rem', fontWeight: 900, color: 'var(--primary-700)', display: 'block' }}>
-                      Log {item.serialNumber}
+                  <div style={{ width: '64px', minWidth: '64px', overflow: 'hidden', lineHeight: 1.15 }}>
+                    <span style={{ fontSize: '0.65rem', fontWeight: 900, color: item.isSubLog ? '#b45309' : 'var(--primary-700)', display: 'block' }}>
+                      Log {formatRoundLogNo(item)}
                     </span>
                     <span
                       title={item.woodType || 'Wood'}
@@ -940,6 +1072,9 @@ export const RoundLogTable: React.FC<RoundLogTableProps> = ({
                   {/* Measurements: Length input × Girth inputs (ft & in or single unit) */}
                   <div style={{ display: 'flex', alignItems: 'center', gap: '0.12rem', flex: 1, justifyContent: 'center' }}>
                     <input
+                      ref={(el) => {
+                        if (isMobileViewport) rowLengthInputRefs.current[item.id] = el;
+                      }}
                       type="number"
                       step="any"
                       min="0"

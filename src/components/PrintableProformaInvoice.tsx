@@ -9,7 +9,7 @@ import type {
 import { formatIndianCurrency, numberToIndianCurrencyWords } from '../utils/indianNumberWords';
 import { PAYMENT_QR_BASE64 } from '../utils/paymentQrBase64';
 import { resolveBusinessSettings } from '../utils/businessSettings';
-import { groupRoundLogsBySpeciesFirst, getRoundLogUnitConfig } from '../utils/roundLogCalculator';
+import { formatRoundLogNo, groupRoundLogsBySpeciesFirst, getRoundLogUnitConfig } from '../utils/roundLogCalculator';
 import { calculateRFT, formatValue, calculateSheetAmount, calculateSheetSqft, getCutLogItemDescription, getCutLogItemSectionHeading, hasWidthGroupTransition, isCftRftOnlyWood, isTimberRftBilled, isTimberSqftBilled, resolveSheetRateUnit } from '../utils/calculator';
 import './ProformaInvoice.css';
 
@@ -716,7 +716,7 @@ export const PrintableProformaInvoice: React.FC<PrintableProformaInvoiceProps> =
                                     {slNo}
                                   </td>
                                   <td className="text-center font-bold" style={{ color: 'var(--primary-700, #4b3621)' }}>
-                                    {it.serialNumber || (itemIdx + 1)}
+                                    {formatRoundLogNo(it)}
                                   </td>
                                   <td className="text-center font-bold">{lStr}</td>
                                   <td className="text-center font-bold">{gStr}</td>
